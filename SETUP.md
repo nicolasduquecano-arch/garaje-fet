@@ -58,11 +58,11 @@ Notas:
 |---|---|---|
 | 00_placa_uno | arduino:avr:uno | ✅ compila y **cargada en el Uno (COM3)**; Serial verificado, latido cada 1350 ms |
 | 01_placa_nodemcu | esp8266:esp8266:nodemcuv2 | ✅ compila sin errores ni advertencias |
-| 02_ultrasonido_uno | arduino:avr:uno | ✅ compila (3808 B flash, 200 B RAM) |
+| 02_ultrasonido_uno | arduino:avr:uno | ✅ compila y **cargada en el Uno (COM3)**. Cableado de prueba: Trig 7, Echo 8. El LED L se enciende con un objeto a menos de 20 cm; verificado por el usuario |
 | 03_mq3_uno | arduino:avr:uno | ✅ compila (3360 B flash, 200 B RAM) |
 | 04_servo_nodemcu | esp8266:esp8266:nodemcuv2 | ✅ compila sin errores ni advertencias |
-| 05_servo_uno | arduino:avr:uno | ✅ compila (3344 B flash, 237 B RAM) |
-| 06_servo_calibracion | arduino:avr:uno | ✅ compila (4102 B flash, 251 B RAM) |
+| 05_servo_uno | arduino:avr:uno | ✅ compila y **cargada en el Uno (COM3)**; servo 1 se mueve bien (verificado por el usuario) |
+| 06_servo_calibracion | arduino:avr:uno | ✅ compila y **cargada en el Uno (COM3)**; órdenes por Serial verificadas (ángulos, +, -, ?, errores) |
 
 En la NodeMCU el uso de IRAM sale en 92–93 %. Es normal: casi todo lo ocupa el propio core ESP8266.
 
@@ -73,3 +73,5 @@ En la NodeMCU el uso de IRAM sale en 92–93 %. Es normal: casi todo lo ocupa el
    - **2026-11-28: segunda prueba.** Se conectó seca, sobre una superficie aislante y sin nada en los pines. Se volvió a calentar mucho y Windows no detectó ningún dispositivo USB. **Diagnóstico: daño interno** (regulador de 3,3 V o chip USB en corto). La placa queda descartada; **no volver a conectarla**. Se va a reemplazar por una NodeMCU nueva (FQBN `nodemcuv2`, recomendada la v2 con CP2102).
 3. **Error de descriptor USB** (`VID_0000&PID_0002`, "Dispositivo USB desconocido") al conectar el Arduino Uno en el primer puerto USB. Era una falla física (puerto o cable), no un driver. Se resolvió cambiando de puerto. Conviene revisar si el primer puerto sigue funcionando; pudo afectarse por el corto de la NodeMCU.
 4. **`arduino-cli monitor` se cierra al instante** cuando lo ejecuta un programa sin teclado conectado a su entrada (por ejemplo, un asistente o un script). En una terminal normal funciona: se sale con Ctrl+C. Como alternativa se puede leer el puerto con `System.IO.Ports.SerialPort` de .NET.
+5. **El segundo servo no se mueve ni zumba.** Con el programa 06, el Uno envió las órdenes 0-90-180 sin reiniciarse, y se reconectaron los cables, pero el servo no respondió. Probablemente está dañado. **Pendiente confirmarlo** conectando el primer servo, que sí funciona, en los mismos cables.
+6. **Lecturas raras del HC-SR04** (alternaba entre 7,5 cm y "Sin eco") porque el borde del PC estaba muy cerca del sensor. Se resolvió reacomodándolo.

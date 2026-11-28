@@ -1,5 +1,5 @@
 /*
- * PRUEBA 00 - Placa Arduino Uno (clon)
+ * PRUEBA 00 - Placa Arduino Uno
  * ---------------------------------------------------------------
  * Qué prueba:
  *   - Que el computador PROGRAMA la placa (no solo que la reconoce).
