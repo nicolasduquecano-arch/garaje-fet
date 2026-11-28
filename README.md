@@ -9,10 +9,13 @@ garaje-fet/
   README.md          este archivo
   SETUP.md           herramientas instaladas, versiones y problemas encontrados
   pruebas/
+    00_placa_uno/       LED "L" en latido + mensajes Serial (Arduino Uno, 9600)
     01_placa_nodemcu/   LED integrado + escaneo WiFi + botón FLASH (NodeMCU, 115200)
     02_ultrasonido_uno/ HC-SR04 en Arduino Uno, Trig 9 / Echo 10 (9600)
     03_mq3_uno/         MQ-3 en A0 del Arduino Uno (9600)
     04_servo_nodemcu/   Servo SG90 en D1 (NodeMCU, 115200)
+    05_servo_uno/       Servo SG90 en pin 9, ciclo 0-90-180 (Arduino Uno, 9600)
+    06_servo_calibracion/ Ángulo del servo desde el Monitor serie (Arduino Uno, 9600)
   firmware/          programa final (pendiente)
 ```
 
@@ -23,7 +26,7 @@ Cada programa de prueba explica al inicio qué prueba, cómo conectarlo pin por 
 | Placa | FQBN | Uso |
 |---|---|---|
 | NodeMCU 1.0 (ESP-12E) | `esp8266:esp8266:nodemcuv2` | placa del proyecto |
-| Arduino Uno (clon) | `arduino:avr:uno` | solo pruebas de sensores a 5 V |
+| Arduino Uno (original) | `arduino:avr:uno` | pruebas de sensores y del servo a 5 V |
 
 ## Compilar y cargar desde la terminal (arduino-cli)
 
