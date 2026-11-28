@@ -1,0 +1,23 @@
+# Salidas de compilación
+build/
+*.bin
+*.hex
+*.elf
+*.eep
+*.map
+*.o
+*.a
+
+# Credenciales locales (WiFi, claves del API). Nunca subir.
+secrets.h
+arduino_secrets.h
+
+# Configuración local de editores
+.vscode/
+.theia/
+.idea/
+
+# Archivos del sistema
+Thumbs.db
+desktop.ini
+.DS_Store

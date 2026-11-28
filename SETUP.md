@@ -1,0 +1,69 @@
+# Preparación del entorno
+
+Equipo: Windows 11 Home, PowerShell. Fecha de preparación: 2026-11-27.
+
+## Herramientas instaladas
+
+| Herramienta | Versión | Cómo se instaló | Ubicación |
+|---|---|---|---|
+| arduino-cli | 1.6.0 | `winget install --id ArduinoSA.CLI -e` (MSI, pidió UAC) | `C:\Program Files\Arduino CLI\` (en el PATH del sistema) |
+| Arduino IDE | 2.3.11 | `winget install --id ArduinoSA.IDE.stable -e` (ZIP portable, sin UAC) | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\ArduinoSA.IDE.stable_...\Arduino IDE.exe` |
+| git | 2.53.0 | ya estaba instalado | — |
+
+Arduino IDE quedó instalado como paquete portable. Se abre escribiendo `Arduino IDE` en una terminal nueva. Si no aparece en el menú Inicio, se puede anclar el `.exe` de la ruta de arriba.
+
+## Configuración de arduino-cli
+
+Archivo: `%LOCALAPPDATA%\Arduino15\arduino-cli.yaml`
+
+```yaml
+board_manager:
+  additional_urls:
+    - http://arduino.esp8266.com/stable/package_esp8266com_index.json
+```
+
+Arduino IDE 2 comparte la carpeta `Arduino15`, así que ve los mismos cores y librerías.
+
+## Cores (paquetes de placas)
+
+| Core | Versión |
+|---|---|
+| esp8266:esp8266 | 3.1.2 |
+| arduino:avr | 1.8.8 |
+
+## Librerías
+
+| Librería | Versión | Origen |
+|---|---|---|
+| ArduinoJson (Benoit Blanchon) | 7.4.3 | instalada con `arduino-cli lib install ArduinoJson` |
+| ESP8266WiFi | 1.0 | incluida en el core esp8266 3.1.2 (no se instala aparte) |
+| ESP8266WebServer | 1.0 | incluida en el core esp8266 3.1.2 (no se instala aparte) |
+| Servo | 1.0.2 | incluida en el core esp8266 3.1.2 (no se instala aparte) |
+
+Notas:
+- `arduino-cli lib list` marca Servo 1.3.0 como disponible. Esa es la librería Servo genérica de Arduino. **No se instala**, porque la NodeMCU debe usar la versión del core ESP8266.
+- ArduinoJson 7 usa `JsonDocument`. Los ejemplos viejos de internet con `StaticJsonDocument` o `DynamicJsonDocument` son de la versión 6.
+
+## Drivers USB
+
+- **Arduino Uno (clon)**: ID USB `VID_2341&PID_0043` (chip ATmega16U2). Usa el driver serie de Windows; **no necesitó driver adicional**. Quedó en **COM3**.
+- **NodeMCU**: pendiente (ver problemas). Cuando se conecte, hay que revisar el ID con el Administrador de dispositivos:
+  - `VID_1A86` → chip CH340 → driver de WCH: https://www.wch-ic.com/downloads/CH341SER_EXE.html
+  - `VID_10C4` → chip CP2102 → driver de Silicon Labs: https://www.silabs.com/developer-tools/usb-to-uart-bridge-vcp-drivers
+
+## Compilación de las pruebas
+
+| Prueba | FQBN | Resultado |
+|---|---|---|
+| 01_placa_nodemcu | esp8266:esp8266:nodemcuv2 | ✅ compila sin errores ni advertencias |
+| 02_ultrasonido_uno | arduino:avr:uno | ✅ compila (3808 B flash, 200 B RAM) |
+| 03_mq3_uno | arduino:avr:uno | ✅ compila (3360 B flash, 200 B RAM) |
+| 04_servo_nodemcu | esp8266:esp8266:nodemcuv2 | ✅ compila sin errores ni advertencias |
+
+En la NodeMCU el uso de IRAM sale en 92–93 %. Es normal: casi todo lo ocupa el propio core ESP8266.
+
+## Problemas encontrados
+
+1. **El instalador MSI de arduino-cli se canceló** (código 1602) en el primer intento, porque nadie aceptó la ventana UAC. Se repitió y se aceptó.
+2. **La NodeMCU se calentó mucho al conectarla y no encendió el LED.** Indica un probable cortocircuito. Se desconectó de inmediato, se limpió y se dejó secar. **No reconectarla hasta que esté completamente seca.** Al reconectarla, ponerla sobre una superficie aislante, sin nada en los pines, y vigilar la temperatura los primeros segundos. Si vuelve a calentarse, la placa probablemente está dañada y hay que reemplazarla.
+3. **Error de descriptor USB** (`VID_0000&PID_0002`, "Dispositivo USB desconocido") al conectar el Arduino Uno en el primer puerto USB. Era una falla física (puerto o cable), no un driver. Se resolvió cambiando de puerto. Conviene revisar si el primer puerto sigue funcionando; pudo afectarse por el corto de la NodeMCU.
