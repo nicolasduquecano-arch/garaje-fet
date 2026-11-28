@@ -16,6 +16,8 @@ garaje-fet/
     04_servo_nodemcu/   Servo SG90 en D1 (NodeMCU, 115200)
     05_servo_uno/       Servo SG90 en pin 9, ciclo 0-90-180 (Arduino Uno, 9600)
     06_servo_calibracion/ Ángulo del servo desde el Monitor serie (Arduino Uno, 9600)
+    diagnostico/        Menú para probar todos los componentes juntos (Arduino Uno, 9600)
+                        + RESULTADOS.md para anotar lo medido
   firmware/          programa final (pendiente)
 ```
 
