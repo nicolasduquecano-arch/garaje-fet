@@ -1,0 +1,8 @@
+{
+  "puerto_serial": "auto",
+  "baudios": 9600,
+  "host": "0.0.0.0",
+  "puerto_web": 8000,
+  "guardar_historial": true,
+  "max_historial": 300
+}

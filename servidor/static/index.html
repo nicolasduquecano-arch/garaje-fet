@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1e293b">
+<title>Garaje FET</title>
+<style>
+  :root {
+    --fondo: #f1f5f9;
+    --tarjeta: #ffffff;
+    --texto: #0f172a;
+    --suave: #64748b;
+    --borde: #e2e8f0;
+    --verde: #16a34a;
+    --rojo: #dc2626;
+    --azul: #2563eb;
+    --desactivado: #cbd5e1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fondo: #0b1120;
+      --tarjeta: #162032;
+      --texto: #e2e8f0;
+      --suave: #94a3b8;
+      --borde: #26344a;
+      --desactivado: #334155;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--fondo);
+    color: var(--texto);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 12px 16px 40px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 12px; }
+  h1 { font-size: 1.25rem; margin: 0; }
+  .pastilla { font-size: .8rem; padding: 5px 10px; border-radius: 999px; background: var(--borde); color: var(--suave); white-space: nowrap; }
+  .pastilla.ok { background: #dcfce7; color: #166534; }
+  .pastilla.mal { background: #fee2e2; color: #991b1b; }
+
+  .estado {
+    border-radius: 20px; padding: 20px; color: #fff; background: #475569;
+    box-shadow: 0 6px 20px rgba(0,0,0,.15); transition: background .3s;
+  }
+  .estado .nombre { font-size: 2rem; font-weight: 800; line-height: 1.1; }
+  .estado .texto { margin-top: 6px; font-size: 1rem; opacity: .95; }
+  .estado .cuenta { font-size: 4.5rem; font-weight: 800; line-height: 1; margin-top: 12px; font-variant-numeric: tabular-nums; }
+  .estado .cuenta small { font-size: 1.2rem; font-weight: 600; }
+  .estado.alerta { animation: latido 1s infinite; }
+  @keyframes latido { 50% { filter: brightness(1.25); } }
+
+  .datos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .dato { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 12px; padding: 8px 10px; }
+  .dato span { display: block; font-size: .72rem; color: var(--suave); }
+  .dato b { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+
+  .decision { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  button {
+    font: inherit; border: 0; border-radius: 14px; cursor: pointer;
+    padding: 14px; font-weight: 700; color: #fff; background: var(--azul);
+    touch-action: manipulation;
+  }
+  button:disabled { background: var(--desactivado); color: var(--suave); cursor: not-allowed; }
+  .grande { font-size: 1.35rem; padding: 22px 10px; }
+  .permitir { background: var(--verde); }
+  .bloquear { background: var(--rojo); }
+
+  section { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 16px; padding: 14px; margin-top: 14px; }
+  h2 { font-size: .95rem; margin: 0 0 10px; color: var(--suave); font-weight: 600; }
+  .modos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .modos button { background: var(--fondo); color: var(--texto); border: 2px solid var(--borde); font-size: .85rem; padding: 12px 4px; }
+  .modos button.activo { background: var(--azul); color: #fff; border-color: var(--azul); }
+  .ayuda { font-size: .8rem; color: var(--suave); margin: 8px 0 0; }
+  .acciones { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+  .secundario { background: var(--fondo); color: var(--texto); border: 2px solid var(--borde); }
+
+  ul { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+  li { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--borde); font-size: .9rem; }
+  li:first-child { border-top: 0; }
+  li time { color: var(--suave); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+  li.evento { font-weight: 600; }
+  li.urgente { color: var(--rojo); }
+  li.menor { color: var(--suave); font-size: .82rem; }
+
+  #avisos { position: fixed; top: 10px; left: 0; right: 0; display: grid; gap: 8px; padding: 0 16px; z-index: 10; pointer-events: none; }
+  .aviso {
+    max-width: 528px; margin: 0 auto; width: 100%; pointer-events: auto;
+    background: #1e293b; color: #fff; border-radius: 14px; padding: 14px 16px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.35); font-weight: 600; border-left: 6px solid var(--azul);
+    animation: entra .25s ease-out;
+  }
+  .aviso.urgente { border-left-color: #f87171; background: #7f1d1d; }
+  .aviso.error { border-left-color: #fbbf24; }
+  @keyframes entra { from { transform: translateY(-20px); opacity: 0; } }
+
+  #activarSonido { width: 100%; margin-top: 10px; background: #f59e0b; color: #111827; }
+  .sim { display: inline-block; margin-left: 6px; font-size: .7rem; background: #fde68a; color: #78350f; padding: 2px 6px; border-radius: 6px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div id="avisos"></div>
+<main>
+  <header>
+    <h1>Garaje FET <span id="sim" class="sim" hidden>SIMULACIÓN</span></h1>
+    <span id="conexion" class="pastilla">Conectando…</span>
+  </header>
+
+  <div id="tarjeta" class="estado">
+    <div id="nombre" class="nombre">Cargando…</div>
+    <div id="texto" class="texto"></div>
+    <div id="cuenta" class="cuenta" hidden></div>
+  </div>
+
+  <button id="activarSonido">🔔 Toca aquí para activar sonido y vibración</button>
+
+  <div class="datos">
+    <div class="dato"><span>Alcohol</span><b id="alcohol">–</b></div>
+    <div class="dato"><span>Umbral</span><b id="umbral">–</b></div>
+    <div class="dato"><span>Última prueba</span><b id="promedio">–</b></div>
+    <div class="dato"><span>Distancia</span><b id="distancia">–</b></div>
+    <div class="dato"><span>Puerta</span><b id="puerta">–</b></div>
+    <div class="dato"><span>Modo</span><b id="modoActual">–</b></div>
+  </div>
+
+  <div class="decision">
+    <button id="permitir" class="grande permitir" disabled>PERMITIR</button>
+    <button id="bloquear" class="grande bloquear" disabled>BLOQUEAR</button>
+  </div>
+
+  <section>
+    <h2>Modo de salida</h2>
+    <div class="modos">
+      <button data-modo="AUTOMATICO">Automático</button>
+      <button data-modo="SUPERVISADO">Supervisado</button>
+      <button data-modo="BLOQUEO">Bloqueo</button>
+    </div>
+    <p id="ayudaModo" class="ayuda"></p>
+  </section>
+
+  <section>
+    <h2>Puerta</h2>
+    <div class="acciones">
+      <button id="abrirEntrada" disabled>Abrir entrada</button>
+      <button id="reiniciar" class="secundario">Reiniciar</button>
+    </div>
+    <p class="ayuda">"Abrir entrada" solo funciona con el garaje vacío.</p>
+  </section>
+
+  <section>
+    <h2>Historial</h2>
+    <ul id="historial"><li class="menor">Sin registros todavía.</li></ul>
+  </section>
+</main>
+
+<script>
+// ---------------------------------------------------------------
+// Textos de cada estado del Arduino
+// ---------------------------------------------------------------
+const ESTADOS = {
+  CALENTANDO:   { titulo: "Calentando sensor",   color: "#64748b", texto: "El sensor de alcohol se está calentando. Todavía no se pueden hacer pruebas." },
+  VACIO:        { titulo: "Garaje vacío",        color: "#475569", texto: "No hay carro adentro. Puedes abrir la entrada." },
+  ENTRANDO:     { titulo: "Entrando",            color: "#0284c7", texto: "Puerta abierta: esperando a que el carro se estacione." },
+  ESTACIONADO:  { titulo: "Carro estacionado",   color: "#2563eb", texto: "Para salir, el conductor presiona el pulsador y sopla." },
+  MIDIENDO:     { titulo: "Midiendo alcohol",    color: "#7c3aed", texto: "El conductor está soplando en el sensor." },
+  CUENTA:       { titulo: "Prueba negativa",     color: "#d97706", texto: "Sin alcohol. La puerta se abrirá sola si no BLOQUEAS." },
+  ESPERA_DUENO: { titulo: "Esperando tu decisión", color: "#d97706", texto: "Sin alcohol. La puerta solo se abrirá si PERMITES." },
+  RETENIDO:     { titulo: "Carro retenido",      color: "#ea580c", texto: "La salida no fue autorizada. Usa Reiniciar para empezar de nuevo." },
+  EMERGENCIA:   { titulo: "¡Emergencia!",        color: "#dc2626", texto: "El conductor pide salir. Decide PERMITIR o BLOQUEAR.", alerta: true },
+  DENEGADO:     { titulo: "¡Alcohol detectado!", color: "#b91c1c", texto: "Salida denegada. Solo puedes PERMITIR una salida de emergencia.", alerta: true },
+  SALIENDO:     { titulo: "Saliendo",            color: "#16a34a", texto: "Puerta abierta: el carro está saliendo." },
+  CERRANDO:     { titulo: "Cerrando puerta",     color: "#0d9488", texto: "Revisando si hay un carro adentro." },
+};
+// Estados en los que el dueño puede PERMITIR o BLOQUEAR
+const DECISION = ["CUENTA", "ESPERA_DUENO", "DENEGADO", "EMERGENCIA"];
+// Estados que muestran la cuenta regresiva en grande
+const CON_CUENTA = ["CALENTANDO", "MIDIENDO", "CUENTA", "ESPERA_DUENO", "SALIENDO"];
+
+const EVENTOS = {
+  PRUEBA_NEGATIVA:        { texto: "Prueba negativa: sin alcohol", urgente: false },
+  PRUEBA_POSITIVA:        { texto: "¡Alcohol detectado! Salida denegada", urgente: true },
+  EMERGENCIA:             { texto: "¡Emergencia! El conductor pide salir", urgente: true },
+  SALIDA_PERMITIDA:       { texto: "Salida permitida: puerta abierta", urgente: false },
+  SALIDA_BLOQUEADA:       { texto: "Salida bloqueada", urgente: false },
+  CARRO_SALIO:            { texto: "El carro salió", urgente: false },
+  CARRO_ENTRO:            { texto: "El carro entró", urgente: false },
+  RETENIDO_SIN_RESPUESTA: { texto: "Carro retenido: no respondiste a tiempo", urgente: true },
+};
+
+const AYUDA_MODO = {
+  AUTOMATICO:  "Prueba negativa → cuenta de 10 s y abre, salvo que BLOQUEES.",
+  SUPERVISADO: "Prueba negativa → espera 30 s tu PERMITIR; si no respondes, retiene.",
+  BLOQUEO:     "El carro no sale, aunque la prueba sea negativa.",
+};
+
+const $ = (id) => document.getElementById(id);
+let ultimoEventoVisto = null;   // id del último evento ya avisado
+let estadoActual = null;
+let enviando = false;
+
+// ---------------------------------------------------------------
+// Sonido y vibración (el navegador exige un toque antes de sonar)
+// ---------------------------------------------------------------
+let audio = null;
+function activarSonido() {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    audio.resume();
+  } catch (e) { audio = null; }
+  $("activarSonido").hidden = true;
+}
+document.addEventListener("pointerdown", activarSonido, { once: true });
+$("activarSonido").addEventListener("click", () => { activarSonido(); pitido(false); });
+
+function pitido(urgente) {
+  if (!audio) return;
+  const notas = urgente ? [880, 660, 880, 660] : [660, 880];
+  notas.forEach((f, i) => {
+    const osc = audio.createOscillator();
+    const vol = audio.createGain();
+    osc.frequency.value = f;
+    osc.type = "square";
+    vol.gain.value = 0.08;
+    osc.connect(vol).connect(audio.destination);
+    const t = audio.currentTime + i * 0.22;
+    osc.start(t);
+    osc.stop(t + 0.18);
+  });
+}
+
+function vibrar(urgente) {
+  if (navigator.vibrate) navigator.vibrate(urgente ? [400, 150, 400, 150, 400] : [200]);
+}
+
+function aviso(texto, tipo) {
+  const div = document.createElement("div");
+  div.className = "aviso " + (tipo || "");
+  div.textContent = texto;
+  div.onclick = () => div.remove();
+  $("avisos").prepend(div);
+  setTimeout(() => div.remove(), tipo === "urgente" ? 12000 : 6000);
+}
+
+// ---------------------------------------------------------------
+// Comunicación con el servidor
+// ---------------------------------------------------------------
+async function pedir(url, opciones) {
+  const control = new AbortController();
+  const reloj = setTimeout(() => control.abort(), 4000);
+  try {
+    const r = await fetch(url, { ...opciones, signal: control.signal, cache: "no-store" });
+    const datos = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(datos.detail || ("Error " + r.status));
+    return datos;
+  } finally {
+    clearTimeout(reloj);
+  }
+}
+
+async function orden(ruta, cuerpo) {
+  if (enviando) return;
+  enviando = true;
+  try {
+    await pedir(ruta, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+    });
+    await actualizar();
+    cargarHistorial();
+  } catch (e) {
+    aviso("No se pudo: " + e.message, "error");
+  } finally {
+    enviando = false;
+  }
+}
+
+$("permitir").onclick = () => orden("/api/permitir");
+$("bloquear").onclick = () => orden("/api/bloquear");
+$("abrirEntrada").onclick = () => orden("/api/abrir-entrada");
+$("reiniciar").onclick = () => {
+  if (confirm("¿Reiniciar? La puerta se cierra y el garaje vuelve a VACIO o ESTACIONADO según el sensor.")) orden("/api/reiniciar");
+};
+document.querySelectorAll(".modos button").forEach((b) => {
+  b.onclick = () => orden("/api/modo", { modo: b.dataset.modo });
+});
+
+// ---------------------------------------------------------------
+// Pintar el estado
+// ---------------------------------------------------------------
+function pintar(r) {
+  const c = $("conexion");
+  const a = r.arduino;
+  if (!r.conectado) { c.textContent = "Arduino desconectado"; c.className = "pastilla mal"; }
+  else if (r.sin_datos) { c.textContent = "Sin datos del Arduino"; c.className = "pastilla mal"; }
+  else { c.textContent = "Conectado · " + r.puerto; c.className = "pastilla ok"; }
+
+  const vivo = r.conectado && !r.sin_datos && a;
+  const e = vivo ? a.estado : null;
+  estadoActual = e;
+  const info = ESTADOS[e] || { titulo: "Sin conexión", color: "#334155", texto: "No llegan datos del Arduino. Revisa el cable USB y el servidor." };
+
+  $("tarjeta").style.background = info.color;
+  $("tarjeta").classList.toggle("alerta", !!info.alerta);
+  $("nombre").textContent = info.titulo;
+  $("texto").textContent = info.texto;
+
+  const cuenta = $("cuenta");
+  if (vivo && CON_CUENTA.includes(e) && a.restante > 0) {
+    cuenta.hidden = false;
+    cuenta.innerHTML = a.restante + " <small>s</small>";
+  } else {
+    cuenta.hidden = true;
+  }
+
+  if (a) {
+    $("alcohol").textContent = a.alcohol;
+    $("umbral").textContent = a.umbral;
+    $("promedio").textContent = a.promedio >= 0 ? a.promedio : "–";
+    $("distancia").textContent = a.distancia > 0 ? a.distancia.toFixed(1) + " cm" : "sin eco";
+    $("puerta").textContent = a.puerta === "ABIERTA" ? "Abierta" : "Cerrada";
+    $("modoActual").textContent = a.modo.charAt(0) + a.modo.slice(1).toLowerCase();
+    $("sim").hidden = !a.sim;
+    $("ayudaModo").textContent = AYUDA_MODO[a.modo] || "";
+    document.querySelectorAll(".modos button").forEach((b) => b.classList.toggle("activo", b.dataset.modo === a.modo));
+  }
+
+  const decide = vivo && DECISION.includes(e);
+  $("permitir").disabled = !decide;
+  $("bloquear").disabled = !decide;
+  $("abrirEntrada").disabled = !(vivo && e === "VACIO");
+  $("reiniciar").disabled = !r.conectado;
+  document.querySelectorAll(".modos button").forEach((b) => (b.disabled = !r.conectado));
+
+  // ¿Evento nuevo? -> aviso, sonido y vibración
+  const ev = r.ultimo_evento;
+  if (ev) {
+    if (ultimoEventoVisto === null) ultimoEventoVisto = ev.id;   // al abrir la página no se avisa lo viejo
+    else if (ev.id > ultimoEventoVisto) {
+      ultimoEventoVisto = ev.id;
+      const m = EVENTOS[ev.detalle] || { texto: ev.detalle, urgente: false };
+      aviso(m.texto, m.urgente ? "urgente" : "");
+      pitido(m.urgente);
+      vibrar(m.urgente);
+      cargarHistorial();
+    }
+  } else if (ultimoEventoVisto === null) {
+    ultimoEventoVisto = 0;
+  }
+}
+
+async function actualizar() {
+  try {
+    pintar(await pedir("/api/estado"));
+  } catch (e) {
+    $("conexion").textContent = "Servidor no responde";
+    $("conexion").className = "pastilla mal";
+    pintar({ conectado: false, sin_datos: true, arduino: null, ultimo_evento: null });
+  }
+}
+
+// ---------------------------------------------------------------
+// Historial
+// ---------------------------------------------------------------
+function textoHistorial(h) {
+  if (h.tipo === "evento") return (EVENTOS[h.detalle] || { texto: h.detalle }).texto +
+    (h.promedio >= 0 && h.detalle.startsWith("PRUEBA") ? ` (valor ${h.promedio} / umbral ${h.umbral})` : "");
+  if (h.tipo === "estado") return "Estado: " + ((ESTADOS[h.detalle] || {}).titulo || h.detalle);
+  if (h.tipo === "orden") return "Tú: " + h.detalle + (h.resultado === "rechazada" ? " (rechazada)" : "");
+  return h.detalle;
+}
+
+async function cargarHistorial() {
+  try {
+    const lista = await pedir("/api/historial");
+    const ul = $("historial");
+    ul.innerHTML = "";
+    if (!lista.length) { ul.innerHTML = '<li class="menor">Sin registros todavía.</li>'; return; }
+    const d = new Date();
+    const hoy = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    lista.slice(0, 100).forEach((h) => {
+      const li = document.createElement("li");
+      const urgente = h.tipo === "evento" && (EVENTOS[h.detalle] || {}).urgente;
+      li.className = h.tipo + (urgente ? " urgente" : "") + (h.tipo === "estado" || h.tipo === "sistema" ? " menor" : "");
+      const t = document.createElement("time");
+      t.textContent = h.hora.startsWith(hoy) ? h.hora.slice(11) : h.hora.slice(5, 16);
+      const s = document.createElement("span");
+      s.textContent = textoHistorial(h);
+      li.append(t, s);
+      ul.append(li);
+    });
+  } catch (e) { /* se reintenta en el siguiente ciclo */ }
+}
+
+actualizar();
+cargarHistorial();
+setInterval(actualizar, 1000);
+setInterval(cargarHistorial, 5000);
+</script>
+</body>
+</html>

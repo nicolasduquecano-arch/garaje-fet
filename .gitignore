@@ -21,3 +21,8 @@ arduino_secrets.h
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Servidor Python
+.venv/
+__pycache__/
+servidor/historial.json
