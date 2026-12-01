@@ -10,7 +10,16 @@ IMPORTANTE: el servidor NO toma decisiones de seguridad. Solo reenvía al
 Arduino las órdenes que el dueño da desde la página; el Arduino decide si
 las acepta ("OK ...") o las rechaza ("ERR ...").
 
+API fusionada: además de las rutas del garaje (/api/estado, /api/permitir,
+...), incluye las rutas del proyecto alcosensor-web (/api/lecturas,
+/api/puerta/comando, /api/puerta) y su documentación Swagger en /docs.
+Diferencia con alcosensor-web: allí la placa (NodeMCU) hablaba con la API
+por WiFi y el botón "abrir" movía la puerta directamente; aquí el Arduino
+Uno está conectado por USB y "abrir"/"cerrar" se traducen a órdenes que el
+Arduino solo acepta si su estado lo permite.
+
 Arranque:  iniciar.bat   (o:  .venv\\Scripts\\python.exe main.py)
+Swagger:   http://<ip-del-pc>:8000/docs
 """
 
 import json
@@ -29,7 +38,7 @@ import serial.tools.list_ports
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 CARPETA = Path(__file__).resolve().parent
 ARCHIVO_CONFIG = CARPETA / "config.json"
@@ -280,54 +289,160 @@ async def ciclo_de_vida(app):
     yield
 
 
-app = FastAPI(title="Garaje FET", lifespan=ciclo_de_vida)
+ETIQUETAS = [
+    {"name": "Panel", "description": "Estado completo del garaje e historial (lo usa la página del celular)."},
+    {"name": "Dueño", "description": "Órdenes del dueño. El Arduino las acepta solo si su estado lo permite."},
+    {"name": "Sensor", "description": "Resultados de las pruebas de alcohol (estilo alcosensor-web)."},
+    {"name": "Puerta", "description": "Estado de la puerta y órdenes abrir/cerrar (estilo alcosensor-web)."},
+]
+
+app = FastAPI(
+    title="Garaje FET · AlcoSensor API",
+    version="2.0.0",
+    description=(
+        "API del garaje con alcoholímetro. El **Arduino Uno** (conectado por USB) toma todas las "
+        "decisiones de seguridad; esta API muestra su estado y le reenvía las órdenes del dueño.\n\n"
+        "Fusiona el servidor del garaje con las rutas de *alcosensor-web* "
+        "(`/api/lecturas`, `/api/puerta`). Funciona en la red WiFi local, sin servicios externos."
+    ),
+    openapi_tags=ETIQUETAS,
+    lifespan=ciclo_de_vida,
+)
+
+# Estados del Arduino en los que el dueño puede decidir (PERMITIR / BLOQUEAR)
+ESTADOS_DECISION = {"CUENTA", "ESPERA_DUENO", "DENEGADO", "EMERGENCIA"}
 
 
 class CuerpoModo(BaseModel):
     modo: Literal["AUTOMATICO", "SUPERVISADO", "BLOQUEO"]
 
 
-@app.get("/")
+class CuerpoComandoPuerta(BaseModel):
+    accion: Literal["abrir", "cerrar"] = Field(..., description="abrir o cerrar")
+
+    model_config = {"json_schema_extra": {"examples": [{"accion": "abrir"}]}}
+
+
+@app.get("/", include_in_schema=False)
 def pagina():
     return FileResponse(PAGINA)
 
 
-@app.get("/api/estado")
+@app.get("/salud", include_in_schema=False)
+def salud():
+    return {"ok": True}
+
+
+# ----- Panel -----
+@app.get("/api/estado", tags=["Panel"], summary="Estado completo (Arduino, conexión y último evento)")
 def api_estado():
     return arduino.resumen()
 
 
-@app.get("/api/historial")
+@app.get("/api/historial", tags=["Panel"], summary="Historial de eventos, estados y órdenes (reciente primero)")
 def api_historial():
     with arduino.candado_datos:
         return list(reversed(arduino.historial))   # lo más reciente primero
 
 
-@app.post("/api/modo")
+# ----- Dueño -----
+@app.post("/api/modo", tags=["Dueño"], summary="Cambiar el modo de salida")
 def api_modo(cuerpo: CuerpoModo):
     respuesta = ejecutar(f"MODO {cuerpo.modo}", f"Cambiar a modo {cuerpo.modo}")
     arduino.modo_deseado = cuerpo.modo
     return respuesta
 
 
-@app.post("/api/permitir")
+@app.post("/api/permitir", tags=["Dueño"], summary="Permitir la salida (cuenta, espera, denegado o emergencia)")
 def api_permitir():
     return ejecutar("PERMITIR", "Permitir la salida")
 
 
-@app.post("/api/bloquear")
+@app.post("/api/bloquear", tags=["Dueño"], summary="Bloquear la salida")
 def api_bloquear():
     return ejecutar("BLOQUEAR", "Bloquear la salida")
 
 
-@app.post("/api/abrir-entrada")
+@app.post("/api/abrir-entrada", tags=["Dueño"], summary="Abrir la puerta para que entre el carro (garaje vacío)")
 def api_abrir_entrada():
     return ejecutar("ABRIR_ENTRADA", "Abrir la entrada")
 
 
-@app.post("/api/reiniciar")
+@app.post("/api/reiniciar", tags=["Dueño"], summary="Cerrar la puerta y volver a VACIO o ESTACIONADO")
 def api_reiniciar():
     return ejecutar("REINICIAR", "Reiniciar")
+
+
+# ----- Sensor (rutas de alcosensor-web) -----
+def lecturas():
+    """Cada prueba de alcohol terminada es una "lectura" (lo más reciente primero)."""
+    with arduino.candado_datos:
+        eventos = [h for h in arduino.historial
+                   if h["tipo"] == "evento" and h["detalle"] in ("PRUEBA_POSITIVA", "PRUEBA_NEGATIVA")]
+    return [{
+        "id": h["id"],
+        "dispositivo_id": "arduino-uno",
+        "alcohol_detectado": h["detalle"] == "PRUEBA_POSITIVA",
+        "valor": h.get("promedio"),
+        "umbral": h.get("umbral"),
+        "mensaje": "Alcohol detectado por MQ-2" if h["detalle"] == "PRUEBA_POSITIVA" else "Sin alcohol",
+        "recibido_en": h["hora"],
+    } for h in reversed(eventos)]
+
+
+@app.get("/api/lecturas", tags=["Sensor"], summary="Resultados de las pruebas de alcohol")
+def api_lecturas():
+    return lecturas()
+
+
+@app.get("/api/lecturas/ultima", tags=["Sensor"], summary="Resultado de la última prueba",
+         responses={404: {"description": "Aún no hay pruebas"}})
+def api_ultima_lectura():
+    lista = lecturas()
+    if not lista:
+        raise HTTPException(404, "Aún no hay pruebas de alcohol.")
+    return lista[0]
+
+
+# ----- Puerta (rutas de alcosensor-web) -----
+@app.get("/api/puerta", tags=["Puerta"], summary="Estado actual de la puerta")
+def api_puerta():
+    datos = arduino.resumen()
+    a = datos["arduino"]
+    if not a or datos["sin_datos"]:
+        return {"estado": "desconocido", "estado_garaje": None}
+    return {"estado": a["puerta"].lower(), "estado_garaje": a["estado"]}
+
+
+@app.post("/api/puerta/comando", tags=["Puerta"], summary="Ordenar abrir o cerrar la puerta",
+          responses={409: {"description": "El Arduino no permite esa orden en su estado actual"}})
+def api_puerta_comando(cuerpo: CuerpoComandoPuerta):
+    """Traduce abrir/cerrar a una orden del garaje según el estado del Arduino:
+
+    - **abrir**: garaje VACIO → ABRIR_ENTRADA; esperando decisión → PERMITIR.
+    - **cerrar**: esperando decisión → BLOQUEAR; puerta abierta → REINICIAR (cierra).
+
+    En cualquier otro caso responde 409: la puerta nunca se abre saltándose la prueba.
+    """
+    if not arduino.conectado:
+        raise HTTPException(503, "El Arduino no está conectado al PC.")
+    estado = (arduino.estado or {}).get("estado")
+    if cuerpo.accion == "abrir":
+        if estado == "VACIO":
+            comando, texto = "ABRIR_ENTRADA", "Abrir la entrada"
+        elif estado in ESTADOS_DECISION:
+            comando, texto = "PERMITIR", "Permitir la salida"
+        else:
+            raise HTTPException(409, f"No se puede abrir en el estado {estado}: el carro debe pasar la prueba.")
+    else:
+        if estado in ESTADOS_DECISION:
+            comando, texto = "BLOQUEAR", "Bloquear la salida"
+        elif estado in ("ENTRANDO", "SALIENDO"):
+            comando, texto = "REINICIAR", "Cerrar la puerta"
+        else:
+            raise HTTPException(409, f"La puerta ya está cerrada (estado {estado}).")
+    respuesta = ejecutar(comando, texto)
+    return {**respuesta, "accion": cuerpo.accion, "estado_previo": estado}
 
 
 # =====================================================================
@@ -361,6 +476,7 @@ if __name__ == "__main__":
     print(f" En este PC:   http://localhost:{puerto}")
     for ip in ips_locales():
         print(f" En el celular (misma red WiFi):   http://{ip}:{puerto}")
+    print(f" Documentación de la API (Swagger): http://localhost:{puerto}/docs")
     print(" Para detener el servidor: Ctrl + C")
     print("=" * 60)
     uvicorn.run(app, host=CONFIG["host"], port=puerto, log_level="warning")

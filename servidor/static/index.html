@@ -148,7 +148,7 @@
       <button id="abrirEntrada" disabled>Abrir entrada</button>
       <button id="reiniciar" class="secundario">Reiniciar</button>
     </div>
-    <p class="ayuda">"Abrir entrada" solo funciona con el garaje vacío.</p>
+    <p class="ayuda">"Abrir entrada" solo funciona con el garaje vacío. Documentación de la API: <a href="/docs">/docs</a></p>
   </section>
 
   <section>
@@ -165,7 +165,7 @@ const ESTADOS = {
   CALENTANDO:   { titulo: "Calentando sensor",   color: "#64748b", texto: "El sensor de alcohol se está calentando. Todavía no se pueden hacer pruebas." },
   VACIO:        { titulo: "Garaje vacío",        color: "#475569", texto: "No hay carro adentro. Puedes abrir la entrada." },
   ENTRANDO:     { titulo: "Entrando",            color: "#0284c7", texto: "Puerta abierta: esperando a que el carro se estacione." },
-  ESTACIONADO:  { titulo: "Carro estacionado",   color: "#2563eb", texto: "Para salir, el conductor presiona el pulsador y sopla." },
+  ESTACIONADO:  { titulo: "Carro estacionado",   color: "#2563eb", texto: "Para salir, el conductor mantiene el pulsador 3 s y sopla." },
   MIDIENDO:     { titulo: "Midiendo alcohol",    color: "#7c3aed", texto: "El conductor está soplando en el sensor." },
   CUENTA:       { titulo: "Prueba negativa",     color: "#d97706", texto: "Sin alcohol. La puerta se abrirá sola si no BLOQUEAS." },
   ESPERA_DUENO: { titulo: "Esperando tu decisión", color: "#d97706", texto: "Sin alcohol. La puerta solo se abrirá si PERMITES." },

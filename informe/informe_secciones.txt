@@ -1,0 +1,88 @@
+INFORME FINAL - GARAJE CON ALCOHOLÍMETRO
+Secciones redactadas: V, VII y VIII, más la tabla de pines.
+Fuente: firmware/garaje/garaje.ino y servidor/main.py (código final del repositorio).
+
+
+TABLA DE PINES (leída del código: firmware/garaje/garaje.ino)
+
+Servo SG90 (puerta) - D12 - Salida PWM: posiciona la puerta en 0 grados (cerrada) o 90 grados (abierta)
+Sensor ultrasónico HC-SR04, TRIG - D7 - Salida digital: pulso de disparo de 10 microsegundos
+Sensor ultrasónico HC-SR04, ECHO - D6 - Entrada digital: pulso de eco cuya duración es proporcional a la distancia
+Buzzer activo con transistor NPN 2N2222 (base con 1 kΩ) - D5 - Salida digital: HIGH enciende el buzzer
+LED verde (con resistencia de 220 Ω) - D4 - Salida digital: indicador de estado y de prueba negativa
+Pulsador (el otro terminal a GND) - D2 - Entrada digital con INPUT_PULLUP: presionado = LOW
+Sensor de gas MQ-2, salida AOUT - A0 - Entrada analógica: valor de 0 a 1023 proporcional a la concentración de gas
+Fuente del servo (5 V aparte) - GND común con el Arduino - Referencia de la señal de control del servo
+Módulo MB102 (5 V) - Líneas de alimentación de la protoboard - Alimenta el MQ-2 y el HC-SR04; su GND se une al del Arduino
+
+
+V. FUNCIONAMIENTO DEL SISTEMA: CÓMO SE PROCESA Y QUÉ RESPUESTA GENERA EL ACTUADOR
+
+1. Visión general
+
+El sistema está organizado en tres niveles. En el primer nivel están los sensores y los actuadores conectados al Arduino Uno: el sensor de gas MQ-2, el sensor ultrasónico HC-SR04, el pulsador del conductor, el servomotor SG90 que mueve la puerta, el LED verde y el buzzer. En el segundo nivel está el Arduino Uno, que lee los sensores y toma todas las decisiones de seguridad mediante una máquina de estados. En el tercer nivel está un servidor escrito en Python con FastAPI que se ejecuta en un computador conectado al Arduino por USB (comunicación serial a 9600 baudios) y que publica, en la red WiFi local, una página web y una API REST que el dueño usa desde su celular.
+
+El principio de diseño es que el Arduino decide y el servidor solo informa y transmite órdenes. Si el computador o la red fallan, el Arduino continúa funcionando con el último modo elegido, y la puerta nunca se abre por una falla de comunicación: solo se abre por una orden explícita del dueño o al terminar la cuenta regresiva después de una prueba negativa en modo automático.
+
+2. Entradas del sistema
+
+2.1 Sensor de gas MQ-2 (A0). Entrega un voltaje analógico que el conversor del Arduino transforma en un valor entre 0 y 1023; el valor aumenta cuando hay vapores de alcohol u otros gases. Al encender el sistema, el sensor se deja calentar durante 60 segundos (constante T_CALENTAMIENTO_S); en ese tiempo no se permiten pruebas, el LED parpadea muy lento (1,5 s encendido y 1,5 s apagado) y el estado informado es CALENTANDO.
+
+2.2 Sensor ultrasónico HC-SR04 (TRIG D7, ECHO D6). Está ubicado en la pared del fondo del garaje y apunta hacia la puerta. Cada 60 ms el Arduino envía un pulso de 10 microsegundos por TRIG y mide con pulseIn la duración del pulso de ECHO, con un tiempo máximo de espera de 25 000 microsegundos (unos 4 m) para que el programa nunca se quede bloqueado. La distancia se calcula como duración por 0,0343 dividido entre 2, en centímetros. Para eliminar lecturas erróneas aisladas, el sistema usa la mediana de las últimas 5 lecturas. Con esa distancia se interpreta la presencia del carro: el carro está estacionado si la distancia es menor o igual a 5 cm (DIST_ESTACIONADO_CM) y el garaje está vacío si la distancia es mayor o igual a 8 cm (DIST_AFUERA_CM). Para dar por hecho que el carro entró o salió, la condición debe mantenerse durante 1,5 s (T_CONFIRMAR_CARRO).
+
+2.3 Pulsador del conductor (D2). Está configurado con la resistencia interna de pull-up (INPUT_PULLUP), de modo que en reposo se lee HIGH y presionado se lee LOW. El programa aplica un antirrebote por software de 30 ms. Se reconocen dos gestos: mantener el pulsador presionado 3 segundos (T_PULSAR_PRUEBA) inicia la prueba de alcohol, y presionarlo 3 veces seguidas en menos de 2 segundos (PRESIONES_EMERGENCIA y T_VENTANA_EMERGENCIA) solicita una salida de emergencia. Ambos gestos solo tienen efecto cuando el carro está estacionado.
+
+2.4 Órdenes del dueño. Llegan desde la página web a través del servidor, como comandos de texto por el puerto serial: ABRIR_ENTRADA, PERMITIR, BLOQUEAR, MODO AUTOMATICO, MODO SUPERVISADO, MODO BLOQUEO y REINICIAR. El Arduino responde OK si acepta la orden en su estado actual o ERR si la rechaza.
+
+3. Procesamiento en el Arduino
+
+3.1 Prueba de alcohol. Cuando el conductor mantiene el pulsador 3 s, el sistema pasa al estado MIDIENDO, emite un pitido corto de inicio y durante 5 segundos (T_MEDICION) toma 50 muestras del MQ-2 (MUESTRAS_PROMEDIO), una cada 100 ms, mientras el conductor sopla cerca del sensor. Al terminar emite un pitido de fin, calcula el promedio de las muestras y lo compara con el umbral de 400 (UMBRAL_ALCOHOL). Si el promedio es mayor o igual a 400, la prueba es positiva; si es menor, es negativa. Promediar varias muestras reduce el efecto del ruido eléctrico y de variaciones momentáneas del soplido.
+
+3.2 Máquina de estados. Toda la lógica está construida como una máquina de estados temporizada con la función millis(), sin usar delay(), para que el Arduino pueda leer sensores, atender el pulsador, recibir comandos y actualizar los indicadores al mismo tiempo. Los estados son: CALENTANDO, VACIO, ENTRANDO, ESTACIONADO, MIDIENDO, CUENTA, ESPERA_DUENO, RETENIDO, EMERGENCIA, DENEGADO, SALIENDO y CERRANDO. El único lugar donde cambia el estado es la función cambiarEstado, que además fija la posición de la puerta: la puerta queda abierta solo en ENTRANDO y SALIENDO, y cerrada en todos los demás estados.
+
+3.3 Modos de salida. El dueño elige uno de tres modos, que determinan qué ocurre después de una prueba negativa:
+- Modo AUTOMÁTICO: el sistema entra en CUENTA durante 10 s (T_AUTOMATICO). En ese tiempo el dueño puede BLOQUEAR la salida desde el celular, por ejemplo si quien intenta llevarse el carro no está autorizado. Si nadie bloquea, la puerta se abre.
+- Modo SUPERVISADO: el sistema entra en ESPERA_DUENO durante 30 s (T_SUPERVISADO) y solo abre si el dueño responde PERMITIR. Si nadie responde, el carro queda RETENIDO.
+- Modo BLOQUEO: el carro queda RETENIDO aunque la prueba sea negativa.
+
+3.4 Ciclo completo de uso.
+Entrada: con el garaje VACIO, el dueño pulsa Abrir entrada en el celular; el servo abre la puerta (estado ENTRANDO) y, cuando el ultrasonido confirma el carro a 5 cm o menos durante 1,5 s, la puerta se cierra y el estado pasa a ESTACIONADO (evento CARRO_ENTRO).
+Salida: el conductor mantiene el pulsador 3 s y sopla durante 5 s; el resultado se procesa según el modo, como se explicó.
+Salida en curso: en el estado SALIENDO la puerta permanece abierta hasta que el ultrasonido confirma que el carro salió (distancia mayor o igual a 8 cm o sin eco durante 1,5 s, evento CARRO_SALIO) o hasta que pasan 20 s (T_PUERTA_ABIERTA). Luego pasa a CERRANDO, espera 1,5 s a que el servo cierre y decide, según el ultrasonido, si el garaje quedó VACIO o con el carro ESTACIONADO.
+Reinicio: la orden REINICIAR cierra la puerta y lleva al estado correcto según el ultrasonido. Si la lectura es dudosa (sin eco o distancia intermedia), el sistema asume que hay un carro adentro, porque esa es la opción segura: así ningún carro puede salir sin pasar la prueba.
+
+4. Salidas: respuesta de los actuadores en cada caso
+
+4.1 Servomotor SG90 (D12). Es el actuador principal. Se ubica en 0 grados con la puerta cerrada (ANGULO_CERRADO) y en 90 grados con la puerta abierta (ANGULO_ABIERTO). Al encender se fija primero el ángulo de cerrado y luego se conecta la señal, para que la puerta arranque cerrada.
+
+4.2 LED verde (D4) y buzzer (D5). Funcionan como indicadores locales con patrones distintos y fáciles de reconocer. El LED encendido fijo indica que la prueba fue negativa o que la puerta está abierta; el buzzer en alarma indica alcohol o emergencia. Mientras se mide, el LED permanece apagado para que no se confunda con un resultado aprobado.
+
+4.3 Respuesta según el caso:
+- Prueba negativa en modo automático: pitido de fin de prueba, LED verde encendido fijo durante la cuenta de 10 s; si el dueño no bloquea, el servo gira a 90 grados y la puerta se abre (SALIENDO, evento SALIDA_PERMITIDA). Cuando el carro sale, el servo vuelve a 0 grados.
+- Prueba negativa en modo supervisado: LED verde fijo mientras espera hasta 30 s la respuesta del dueño. Con PERMITIR, el servo abre la puerta; sin respuesta, la puerta sigue cerrada, el estado pasa a RETENIDO (evento RETENIDO_SIN_RESPUESTA) y el LED da dos destellos seguidos de una pausa.
+- Prueba positiva: la puerta permanece cerrada, el estado pasa a DENEGADO (evento PRUEBA_POSITIVA), el LED parpadea muy rápido y el buzzer suena en alarma intermitente (200 ms encendido y 200 ms apagado) durante un máximo de 20 s (T_ALARMA). El dueño recibe el aviso y puede PERMITIR una salida excepcional o BLOQUEAR.
+- Emergencia (tres presiones del pulsador): la puerta permanece cerrada, el estado pasa a EMERGENCIA, el buzzer emite una alarma larga intermitente (800 ms encendido y 400 ms apagado) y el sistema espera que el dueño decida PERMITIR o BLOQUEAR. La puerta nunca se abre sin ese permiso.
+- Bloqueo del dueño: en cualquiera de los estados de decisión (CUENTA, ESPERA_DUENO, DENEGADO o EMERGENCIA), la orden BLOQUEAR deja la puerta cerrada y el estado en RETENIDO (evento SALIDA_BLOQUEADA).
+- Garaje vacío o carro estacionado: el LED da un destello corto cada 3 s para indicar que el sistema está activo, y el buzzer permanece en silencio.
+
+5. Alimentación del servomotor
+
+El servomotor se alimenta con una fuente aparte de 5 V (entre 5 y 6 V como máximo, nunca 9 V directo), mientras que el MQ-2 y el HC-SR04 se alimentan desde el módulo MB102 de la protoboard. La tierra (GND) de la fuente del servo se une con la GND del Arduino y del resto del circuito, formando una tierra común; el cable de señal sigue conectado a D12. El motivo es que, al arrancar, el motor del servo pide picos de corriente que hacían caer el voltaje de todo el circuito: esa caída reiniciaba el Arduino y desestabilizaba las lecturas del MQ-2 y del ultrasonido. Con la fuente separada, los picos del servo no afectan al resto. La tierra común es indispensable porque la señal de control del servo es un voltaje medido respecto a GND; sin una referencia compartida, el servo no interpretaría correctamente la señal y no respondería.
+
+6. Comunicación con el servidor y el celular
+
+6.1 Del Arduino al servidor. Cada 500 ms (T_ENVIO_ESTADO), y de inmediato en cada cambio de estado, el Arduino envía por el puerto serial una línea en formato JSON con el estado, el modo, la lectura actual del MQ-2, el promedio de la última prueba, el umbral, la distancia, la posición de la puerta, los segundos restantes de la cuenta y, una sola vez cuando ocurre, el evento importante (PRUEBA_NEGATIVA, PRUEBA_POSITIVA, EMERGENCIA, SALIDA_PERMITIDA, SALIDA_BLOQUEADA, CARRO_SALIO, CARRO_ENTRO o RETENIDO_SIN_RESPUESTA). El JSON se construye manualmente con Serial.print, sin librerías externas, lo que además permite simular el programa en Tinkercad.
+
+6.2 Servidor y API. El servidor en Python (FastAPI con uvicorn y pyserial) detecta automáticamente el puerto del Arduino, se reconecta si se desconecta el cable USB y abre el puerto sin reiniciar la placa. Un hilo lee continuamente las líneas del Arduino, guarda el último estado y un historial con fecha y hora. La API resulta de fusionar dos diseños desarrollados en el proyecto. Del primero, el servidor del garaje, conserva las rutas de estado y de órdenes del dueño (/api/estado, /api/historial, /api/modo, /api/permitir, /api/bloquear, /api/abrir-entrada y /api/reiniciar). Del segundo, alcosensor-web, incorpora las rutas de lecturas y de puerta (/api/lecturas, /api/lecturas/ultima, /api/puerta y /api/puerta/comando) y la documentación interactiva Swagger en /docs. En la versión fusionada, las órdenes abrir y cerrar no mueven el servo directamente, como ocurría en alcosensor-web, sino que se traducen en órdenes del garaje (abrir equivale a ABRIR_ENTRADA o PERMITIR, y cerrar equivale a BLOQUEAR o REINICIAR), y el Arduino solo las acepta si su estado lo permite. De esta forma ninguna orden remota puede saltarse la prueba de alcohol.
+
+6.3 Página para el celular. El servidor publica en la red WiFi local una página diseñada para celular que consulta el estado cada segundo. Muestra el estado en grande con un color distinto, la cuenta regresiva, los valores del sensor, la posición de la puerta, el selector de modo, los botones PERMITIR y BLOQUEAR (activos solo cuando corresponde), el botón Abrir entrada y el historial. Cuando llega un evento importante, el celular vibra, emite un sonido y muestra un aviso dentro de la página.
+
+
+VII. RESULTADOS
+
+PENDIENTE: se redactará con los datos reales medidos con el circuito definitivo (servo con fuente aparte y tierra común, y MB102 alimentado con el adaptador de 9 V). Los datos crudos del Monitor Serie quedarán en informe/resultados_crudos.txt.
+
+
+VIII. CONCLUSIONES
+
+PENDIENTE: se redactarán a partir de los resultados reales de la sección VII.

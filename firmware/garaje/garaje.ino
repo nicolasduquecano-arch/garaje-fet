@@ -22,6 +22,14 @@
  *   - LED verde con resistencia de 220 Ω ... D4
  *   - Pulsador ... D2, el otro lado a GND (INPUT_PULLUP: presionado = LOW)
  *   - MQ-2, salida analógica AOUT ... A0
+ *   - El servo se alimenta con una fuente APARTE de 5 V cuya GND se une a la
+ *     GND del Arduino (tierra común). No afecta al código.
+ *
+ * Uso del pulsador (con el carro estacionado):
+ *   - MANTENERLO 3 s ............ inicia la prueba de alcohol.
+ *   - PRESIONARLO 3 VECES SEGUIDAS (en menos de 2 s) ... emergencia.
+ *   Resultado de la prueba: sin alcohol -> LED verde encendido fijo;
+ *   con alcohol -> alarma con el buzzer.
  *
  * Comunicación: USB serial a 9600 baudios, líneas terminadas en \n.
  *   Arduino -> PC: una línea JSON con el estado cada 500 ms y en cada
@@ -30,7 +38,8 @@
  *   PC -> Arduino: ABRIR_ENTRADA, PERMITIR, BLOQUEAR, MODO AUTOMATICO,
  *   MODO SUPERVISADO, MODO BLOQUEO, REINICIAR, ESTADO.
  *   Simulación (Monitor serie o Tinkercad): SIM ON, SIM OFF, SIM ALC <n>,
- *   SIM DIST <cm>, SIM BOTON CORTO, SIM BOTON LARGO.
+ *   SIM DIST <cm>, SIM BOTON LARGO (= mantener 3 s), SIM BOTON CORTO
+ *   (= una presión corta; tres seguidas = emergencia), SIM BOTON TRIPLE.
  *   A cada comando el Arduino responde "OK <comando>" o "ERR <comando>".
  */
 
@@ -77,7 +86,9 @@ const unsigned long T_CALENTAMIENTO_S = 60;
 const unsigned long T_MEDICION           = 5000UL;   // el conductor sopla 5 s
 const unsigned long T_AUTOMATICO         = 10000UL;  // cuenta antes de abrir (modo AUTOMATICO)
 const unsigned long T_SUPERVISADO        = 30000UL;  // espera al dueño (modo SUPERVISADO)
-const unsigned long T_EMERGENCIA_PULSADO = 3000UL;   // mantener el pulsador para EMERGENCIA
+const unsigned long T_PULSAR_PRUEBA      = 3000UL;   // mantener el pulsador para iniciar la prueba
+const int PRESIONES_EMERGENCIA           = 3;        // presiones cortas seguidas = EMERGENCIA
+const unsigned long T_VENTANA_EMERGENCIA = 2000UL;   // ...todas dentro de este tiempo
 const unsigned long T_PUERTA_ABIERTA     = 20000UL;  // máximo con la puerta abierta al salir
 const unsigned long T_CERRANDO           = 1500UL;   // tiempo para que el servo cierre
 const unsigned long T_ALARMA             = 20000UL;  // duración máxima del buzzer en
@@ -105,7 +116,7 @@ enum Estado {
   CUENTA,        // prueba negativa en AUTOMATICO: el dueño puede bloquear
   ESPERA_DUENO,  // prueba negativa en SUPERVISADO: solo abre si el dueño permite
   RETENIDO,      // salida no autorizada; el carro se queda adentro
-  EMERGENCIA,    // el conductor pidió salida de emergencia (pulsador 3 s)
+  EMERGENCIA,    // el conductor pidió salida de emergencia (3 presiones)
   DENEGADO,      // prueba positiva: alarma y aviso al dueño
   SALIENDO,      // puerta abierta mientras el carro sale
   CERRANDO       // la puerta se cierra y se revisa si hay carro
@@ -113,7 +124,8 @@ enum Estado {
 
 enum Modo { AUTOMATICO, SUPERVISADO, BLOQUEO };
 
-enum EventoBoton { BOTON_NADA, BOTON_CORTO, BOTON_LARGO };
+// BOTON_SOSTENIDO = se mantuvo T_PULSAR_PRUEBA; BOTON_TRIPLE = 3 presiones cortas
+enum EventoBoton { BOTON_NADA, BOTON_SOSTENIDO, BOTON_TRIPLE };
 
 // =====================================================================
 // VARIABLES
@@ -143,7 +155,9 @@ bool botonLectura = HIGH;        // última lectura cruda
 bool botonEstable = HIGH;        // lectura ya sin rebote (HIGH = suelto)
 unsigned long tCambioBoton = 0;
 unsigned long tInicioPresion = 0;
-bool largoDisparado = false;
+bool sostenidoDisparado = false; // ya se avisó que se mantuvo 3 s
+int presionesCortas = 0;         // presiones cortas contadas para la emergencia
+unsigned long tPrimeraPresion = 0;
 
 // Buzzer: pitido corto programado (además del patrón del estado)
 unsigned long tFinPitido = 0;
@@ -153,7 +167,7 @@ bool simActivo = false;
 int simAlcohol = 100;
 float simDistancia = 0;
 bool simDistanciaUsada = false;  // si no se usó SIM DIST, se lee el sensor real
-EventoBoton simBoton = BOTON_NADA;
+char simBoton = 0;               // 'C' corto, 'L' largo, 'T' triple, 0 = nada
 
 // Comandos recibidos por serial
 char bufferCmd[32];
@@ -247,9 +261,25 @@ bool confirmado(bool condicion, unsigned long ahora) {
   return ahora - tCondicion >= T_CONFIRMAR_CARRO;
 }
 
+// Cuenta una presión corta. Si es la tercera dentro de T_VENTANA_EMERGENCIA,
+// devuelve BOTON_TRIPLE (emergencia).
+EventoBoton registrarPresionCorta(unsigned long ahora) {
+  if (presionesCortas == 0 || ahora - tPrimeraPresion > T_VENTANA_EMERGENCIA) {
+    presionesCortas = 0;                  // empezar a contar de nuevo
+    tPrimeraPresion = ahora;
+  }
+  presionesCortas++;
+  if (presionesCortas >= PRESIONES_EMERGENCIA) {
+    presionesCortas = 0;
+    return BOTON_TRIPLE;
+  }
+  return BOTON_NADA;
+}
+
 // Pulsador con antirrebote. Devuelve:
-//  BOTON_CORTO al SOLTARLO si estuvo presionado menos de T_EMERGENCIA_PULSADO
-//  BOTON_LARGO apenas se cumplen T_EMERGENCIA_PULSADO con el pulsador presionado
+//  BOTON_SOSTENIDO apenas se cumplen T_PULSAR_PRUEBA con el pulsador presionado
+//                  (una sola vez por presión, aunque se siga manteniendo)
+//  BOTON_TRIPLE    al soltar la tercera presión corta seguida
 EventoBoton revisarBoton(unsigned long ahora) {
   bool lectura = digitalRead(PIN_BOTON);
   if (lectura != botonLectura) {          // cambió: reiniciar el antirrebote
@@ -260,14 +290,15 @@ EventoBoton revisarBoton(unsigned long ahora) {
     botonEstable = lectura;               // la lectura ya es estable
     if (botonEstable == LOW) {            // se acaba de presionar
       tInicioPresion = ahora;
-      largoDisparado = false;
-    } else if (!largoDisparado) {         // se soltó antes de los 3 s
-      return BOTON_CORTO;
+      sostenidoDisparado = false;
+    } else if (!sostenidoDisparado) {     // se soltó antes de los 3 s: presión corta
+      return registrarPresionCorta(ahora);
     }
   }
-  if (botonEstable == LOW && !largoDisparado && ahora - tInicioPresion >= T_EMERGENCIA_PULSADO) {
-    largoDisparado = true;
-    return BOTON_LARGO;
+  if (botonEstable == LOW && !sostenidoDisparado && ahora - tInicioPresion >= T_PULSAR_PRUEBA) {
+    sostenidoDisparado = true;
+    presionesCortas = 0;                  // una presión larga anula el conteo
+    return BOTON_SOSTENIDO;
   }
   return BOTON_NADA;
 }
@@ -304,14 +335,10 @@ void actualizarIndicadores(unsigned long ahora) {
     case ESTACIONADO:                      // un destello corto cada 3 s
       led = (t % 3000) < 80;
       break;
-    case MIDIENDO:                         // parpadeo rápido
-      led = (t % 200) < 100;
-      break;
+    case MIDIENDO:                         // LED apagado: solo pitido al inicio y al final
+      break;                               // (así el LED encendido siempre significa "sin alcohol")
     case CUENTA:
-    case ESPERA_DUENO:                     // parpadeo medio + pitido cada segundo
-      led = (t % 500) < 250;
-      buzzer = (t % 1000) < 60;
-      break;
+    case ESPERA_DUENO:                     // prueba negativa: LED verde fijo
     case ENTRANDO:
     case SALIENDO:
     case CERRANDO:                         // encendido fijo
@@ -446,8 +473,8 @@ void actualizarEstado(unsigned long ahora, EventoBoton boton) {
       break;
 
     case ESTACIONADO:
-      if (boton == BOTON_CORTO) cambiarEstado(MIDIENDO, NULL);
-      else if (boton == BOTON_LARGO) cambiarEstado(EMERGENCIA, F("EMERGENCIA"));
+      if (boton == BOTON_SOSTENIDO) cambiarEstado(MIDIENDO, NULL);            // mantener 3 s
+      else if (boton == BOTON_TRIPLE) cambiarEstado(EMERGENCIA, F("EMERGENCIA")); // 3 presiones
       break;
 
     case MIDIENDO:
@@ -545,7 +572,7 @@ bool ejecutarComando(const char* c) {
   if (strcmp(c, "SIM OFF") == 0) {
     simActivo = false;
     simDistanciaUsada = false;
-    simBoton = BOTON_NADA;
+    simBoton = 0;
     // Si el MQ-2 real aún no termina de calentar, volver a CALENTANDO.
     if (millis() < T_CALENTAMIENTO_MS && estado != CALENTANDO) cambiarEstado(CALENTANDO, NULL);
     else enviarEstado(NULL);
@@ -567,8 +594,9 @@ bool ejecutarComando(const char* c) {
     simDistanciaUsada = true;
     return true;
   }
-  if (strcmp(c, "SIM BOTON CORTO") == 0) { simBoton = BOTON_CORTO; return true; }
-  if (strcmp(c, "SIM BOTON LARGO") == 0) { simBoton = BOTON_LARGO; return true; }
+  if (strcmp(c, "SIM BOTON CORTO") == 0)  { simBoton = 'C'; return true; }
+  if (strcmp(c, "SIM BOTON LARGO") == 0)  { simBoton = 'L'; return true; }
+  if (strcmp(c, "SIM BOTON TRIPLE") == 0) { simBoton = 'T'; return true; }
 
   return false;   // comando desconocido
 }
@@ -637,9 +665,11 @@ void loop() {
   actualizarUltrasonido(ahora);
 
   EventoBoton boton = revisarBoton(ahora);
-  if (boton == BOTON_NADA && simBoton != BOTON_NADA) {   // botón simulado
-    boton = simBoton;
-    simBoton = BOTON_NADA;
+  if (boton == BOTON_NADA && simBoton != 0) {   // botón simulado
+    if (simBoton == 'L') boton = BOTON_SOSTENIDO;
+    else if (simBoton == 'T') boton = BOTON_TRIPLE;
+    else boton = registrarPresionCorta(ahora);  // 'C': cuenta como una presión corta
+    simBoton = 0;
   }
 
   actualizarEstado(ahora, boton);
