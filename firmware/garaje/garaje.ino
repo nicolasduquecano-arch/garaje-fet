@@ -72,6 +72,11 @@ const float DIST_AFUERA_CM = 30.0;
 // La distancia debe mantenerse este tiempo para dar por hecho que el carro
 // entró o salió (evita falsas detecciones mientras se mueve).
 const unsigned long T_CONFIRMAR_CARRO = 1500UL;   // ms
+// Con el garaje VACIO, si el sensor ve un carro estacionado durante este
+// tiempo, pasa solo a ESTACIONADO (por ejemplo, si se pone el carro a mano
+// en la maqueta). No reduce la seguridad: para salir igual hay que pasar
+// la prueba de alcohol.
+const unsigned long T_DETECTAR_CARRO = 3000UL;    // ms
 
 // --- MQ-2 (alcohol) ---
 // Promedio de la prueba MAYOR o igual a esto = POSITIVO (hay alcohol).
@@ -264,10 +269,10 @@ void actualizarUltrasonido(unsigned long ahora) {
 bool carroEstacionado(float d) { return d > 0 && d <= DIST_ESTACIONADO_CM; }
 bool garajeVacio(float d)      { return d >= DIST_AFUERA_CM; }   // 0 (sin eco) NO cuenta
 
-// Devuelve true cuando "condicion" lleva T_CONFIRMAR_CARRO ms cumpliéndose.
-bool confirmado(bool condicion, unsigned long ahora) {
+// Devuelve true cuando "condicion" lleva "tiempo" ms cumpliéndose sin interrupción.
+bool confirmado(bool condicion, unsigned long ahora, unsigned long tiempo = T_CONFIRMAR_CARRO) {
   if (!condicion) { tCondicion = ahora; return false; }
-  return ahora - tCondicion >= T_CONFIRMAR_CARRO;
+  return ahora - tCondicion >= tiempo;
 }
 
 // Cuenta una presión corta. Si es la tercera dentro de T_VENTANA_EMERGENCIA,
@@ -478,12 +483,17 @@ void actualizarEstado(unsigned long ahora, EventoBoton boton) {
 
   switch (estado) {
     case CALENTANDO:
+      // Al terminar el calentamiento se arranca SIEMPRE en ESTACIONADO
+      // (la opción segura: para salir hay que pasar la prueba). Si el garaje
+      // está realmente vacío, REINICIAR lo corrige según el ultrasonido.
       // En simulación no hace falta esperar el calentamiento.
-      if (simActivo || ahora >= T_CALENTAMIENTO_MS) cambiarEstado(CERRANDO, NULL);
+      if (simActivo || ahora >= T_CALENTAMIENTO_MS) cambiarEstado(ESTACIONADO, NULL);
       break;
 
     case VACIO:
       // Espera la orden ABRIR_ENTRADA del dueño (ver procesarComando).
+      // Si aparece un carro estacionado durante T_DETECTAR_CARRO, lo registra.
+      if (confirmado(carroEstacionado(d), ahora, T_DETECTAR_CARRO)) cambiarEstado(ESTACIONADO, F("CARRO_ENTRO"));
       break;
 
     case ENTRANDO:
