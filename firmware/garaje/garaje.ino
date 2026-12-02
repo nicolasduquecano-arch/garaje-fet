@@ -16,7 +16,7 @@
  *
  * Conexiones (cambiarlas en el bloque PINES si el montaje es distinto):
  *   - Servo SG90 (puerta), señal ........ D12
- *   - HC-SR04: TRIG -> D7, ECHO -> D6 (en la pared del fondo, apuntando
+ *   - HC-SR04: TRIG -> D8, ECHO -> D7 (en la pared del fondo, apuntando
  *     a la puerta). Si siempre marca 0, intercambiar TRIG y ECHO abajo.
  *   - Buzzer activo con transistor 2N2222 (base con 1 kΩ) ... D5 (HIGH = suena)
  *   - LED verde con resistencia de 220 Ω ... D4
@@ -51,8 +51,8 @@
 const uint8_t PIN_BOTON  = 2;
 const uint8_t PIN_LED    = 4;
 const uint8_t PIN_BUZZER = 5;
-const uint8_t PIN_ECHO   = 6;    // si el sensor siempre marca 0, intercambiar
-const uint8_t PIN_TRIG   = 7;    // estos dos números
+const uint8_t PIN_ECHO   = 7;    // si el sensor siempre marca 0, intercambiar
+const uint8_t PIN_TRIG   = 8;    // estos dos números
 const uint8_t PIN_SERVO  = 12;
 const uint8_t PIN_MQ2    = A0;
 
