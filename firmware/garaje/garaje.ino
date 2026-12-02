@@ -65,11 +65,10 @@ const int ANGULO_ABIERTO = 90;     // grados con la puerta abierta
 
 // --- Ultrasonido (distancia desde la pared del fondo) ---
 // Carro estacionado: distancia MENOR o igual a esto.
-// (5 y 8 cm: los mismos valores de la prueba 11_ultrasonido_servo)
-const float DIST_ESTACIONADO_CM = 5.0;
+const float DIST_ESTACIONADO_CM = 10.0;
 // Carro afuera (garaje vacío): distancia MAYOR o igual a esto.
 // Debe ser un poco menor que la distancia del sensor a la puerta cerrada.
-const float DIST_AFUERA_CM = 8.0;
+const float DIST_AFUERA_CM = 15.0;
 // La distancia debe mantenerse este tiempo para dar por hecho que el carro
 // entró o salió (evita falsas detecciones mientras se mueve).
 const unsigned long T_CONFIRMAR_CARRO = 1500UL;   // ms
