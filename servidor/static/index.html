@@ -133,6 +133,14 @@
   </div>
 
   <section>
+    <h2>Conductor</h2>
+    <div class="acciones">
+      <button id="iniciarPrueba" disabled>Iniciar prueba</button>
+    </div>
+    <p class="ayuda">Reemplaza al pulsador (mantener 3 s). Solo funciona con el carro estacionado; luego sopla cerca del sensor unos 3 s.</p>
+  </section>
+
+  <section>
     <h2>Modo de salida</h2>
     <div class="modos">
       <button data-modo="AUTOMATICO">Automático</button>
@@ -165,7 +173,7 @@ const ESTADOS = {
   CALENTANDO:   { titulo: "Calentando sensor",   color: "#64748b", texto: "El sensor de alcohol se está calentando. Todavía no se pueden hacer pruebas." },
   VACIO:        { titulo: "Garaje vacío",        color: "#475569", texto: "No hay carro adentro. Puedes abrir la entrada." },
   ENTRANDO:     { titulo: "Entrando",            color: "#0284c7", texto: "Puerta abierta: esperando a que el carro se estacione." },
-  ESTACIONADO:  { titulo: "Carro estacionado",   color: "#2563eb", texto: "Para salir, el conductor mantiene el pulsador 3 s y sopla." },
+  ESTACIONADO:  { titulo: "Carro estacionado",   color: "#2563eb", texto: "Para salir: Iniciar prueba (o pulsador 3 s) y soplar." },
   MIDIENDO:     { titulo: "Midiendo alcohol",    color: "#7c3aed", texto: "El conductor está soplando en el sensor." },
   CUENTA:       { titulo: "Prueba negativa",     color: "#d97706", texto: "Sin alcohol. La puerta se abrirá sola si no BLOQUEAS." },
   ESPERA_DUENO: { titulo: "Esperando tu decisión", color: "#d97706", texto: "Sin alcohol. La puerta solo se abrirá si PERMITES." },
@@ -282,6 +290,7 @@ async function orden(ruta, cuerpo) {
 $("permitir").onclick = () => orden("/api/permitir");
 $("bloquear").onclick = () => orden("/api/bloquear");
 $("abrirEntrada").onclick = () => orden("/api/abrir-entrada");
+$("iniciarPrueba").onclick = () => orden("/api/boton", { tipo: "largo" });
 $("reiniciar").onclick = () => {
   if (confirm("¿Reiniciar? La puerta se cierra y el garaje vuelve a VACIO o ESTACIONADO según el sensor.")) orden("/api/reiniciar");
 };
@@ -333,6 +342,7 @@ function pintar(r) {
   $("permitir").disabled = !decide;
   $("bloquear").disabled = !decide;
   $("abrirEntrada").disabled = !(vivo && e === "VACIO");
+  $("iniciarPrueba").disabled = !(vivo && e === "ESTACIONADO");
   $("reiniciar").disabled = !r.conectado;
   document.querySelectorAll(".modos button").forEach((b) => (b.disabled = !r.conectado));
 

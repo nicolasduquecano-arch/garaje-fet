@@ -317,6 +317,13 @@ class CuerpoModo(BaseModel):
     modo: Literal["AUTOMATICO", "SUPERVISADO", "BLOQUEO"]
 
 
+class CuerpoBoton(BaseModel):
+    tipo: Literal["largo", "corto"] = Field(
+        ..., description="largo = mantener 3 s (inicia la prueba); corto = una presión corta")
+
+    model_config = {"json_schema_extra": {"examples": [{"tipo": "largo"}]}}
+
+
 class CuerpoComandoPuerta(BaseModel):
     accion: Literal["abrir", "cerrar"] = Field(..., description="abrir o cerrar")
 
@@ -371,6 +378,16 @@ def api_abrir_entrada():
 @app.post("/api/reiniciar", tags=["Dueño"], summary="Cerrar la puerta y volver a VACIO o ESTACIONADO")
 def api_reiniciar():
     return ejecutar("REINICIAR", "Reiniciar")
+
+
+@app.post("/api/boton", tags=["Dueño"], summary="Simular el pulsador del conductor (largo = iniciar prueba)")
+def api_boton(cuerpo: CuerpoBoton):
+    """Reemplaza al pulsador físico mientras no funcione. El Arduino lo procesa
+    igual que una pulsación real: "largo" solo inicia la prueba si el carro está
+    ESTACIONADO; en otro estado el Arduino lo acepta (OK) pero no pasa nada."""
+    if cuerpo.tipo == "largo":
+        return ejecutar("SIM BOTON LARGO", "Iniciar prueba (botón largo)")
+    return ejecutar("SIM BOTON CORTO", "Presión corta del botón")
 
 
 # ----- Sensor (rutas de alcosensor-web) -----

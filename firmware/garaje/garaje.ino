@@ -21,7 +21,10 @@
  *     intercambiar TRIG y ECHO abajo.
  *   - Buzzer activo con transistor 2N2222 (base con 1 kΩ) ... D5 (HIGH = suena)
  *   - LED verde con resistencia de 220 Ω ... D4
- *   - Pulsador ... D2, el otro lado a GND (INPUT_PULLUP: presionado = LOW)
+ *   - Pulsador ... D2, el otro lado a GND (INPUT_PULLUP: presionado = LOW).
+ *     El pulsador físico no funciona por ahora: se simula con los comandos
+ *     SIM BOTON LARGO / SIM BOTON CORTO (sin necesidad de SIM ON). La lectura
+ *     de D2 sigue activa; el campo "boton" del JSON muestra lo que lee (1 = presionado).
  *   - MQ-2, salida analógica AOUT ... A0
  *   - El servo se alimenta con una fuente APARTE de 5 V cuya GND se une a la
  *     GND del Arduino (tierra común). No afecta al código.
@@ -65,22 +68,17 @@ const int ANGULO_CERRADO = 0;      // grados con la puerta cerrada
 const int ANGULO_ABIERTO = 90;     // grados con la puerta abierta
 
 // --- Ultrasonido (sensor AFUERA, frente a la puerta) ---
-// Hay un carro frente a la puerta: distancia MENOR o igual a esto.
-const float DIST_CARRO_CM = 20.0;
-// No hay nada frente a la puerta: distancia MAYOR o igual a esto (o sin eco).
-const float DIST_LIBRE_CM = 30.0;
-// La distancia debe mantenerse este tiempo para dar por hecho que el carro
-// llegó, entró o se fue (evita falsas detecciones mientras se mueve).
-const unsigned long T_CONFIRMAR_CARRO = 1500UL;   // ms
-// Con el garaje VACIO, un carro que se queda frente a la puerta este tiempo
-// hace que la puerta se abra sola para que entre.
-const unsigned long T_DETECTAR_CARRO = 1500UL;    // ms
+// Con el garaje VACIO, un objeto a esta distancia o menos frente a la
+// puerta es un carro que llega: la puerta se abre para que entre.
+const float DIST_CARRO_CM = 15.0;
+// El objeto debe mantenerse este tiempo (evita falsas detecciones).
+const unsigned long T_DETECTAR_CARRO = 1000UL;    // ms
 
 // --- MQ-2 (alcohol) ---
-// Promedio de la prueba MAYOR o igual a esto = POSITIVO (hay alcohol).
-const int UMBRAL_ALCOHOL = 400;
+// Promedio de la prueba MAYOR que esto = POSITIVO (hay alcohol).
+const int UMBRAL_ALCOHOL = 400;   // positivo si el promedio es MAYOR que esto
 // Cuántas lecturas se promedian durante la prueba.
-const int MUESTRAS_PROMEDIO = 50;
+const int MUESTRAS_PROMEDIO = 30;   // una cada 100 ms
 // Calentamiento del MQ-2 al encender; mientras tanto no hay pruebas.
 // El sensor se calienta mientras el MB102 está encendido: si solo se
 // reinicia el Arduino, ya está caliente. Tras encender el MB102 desde
@@ -88,13 +86,18 @@ const int MUESTRAS_PROMEDIO = 50;
 const unsigned long T_CALENTAMIENTO_S = 20;
 
 // --- Tiempos del flujo (en milisegundos) ---
-const unsigned long T_MEDICION           = 5000UL;   // el conductor sopla 5 s
+const unsigned long T_MEDICION           = 3000UL;   // el conductor sopla 3 s
 const unsigned long T_AUTOMATICO         = 10000UL;  // cuenta antes de abrir (modo AUTOMATICO)
 const unsigned long T_SUPERVISADO        = 30000UL;  // espera al dueño (modo SUPERVISADO)
 const unsigned long T_PULSAR_PRUEBA      = 3000UL;   // mantener el pulsador para iniciar la prueba
 const int PRESIONES_EMERGENCIA           = 3;        // presiones cortas seguidas = EMERGENCIA
 const unsigned long T_VENTANA_EMERGENCIA = 2000UL;   // ...todas dentro de este tiempo
-const unsigned long T_PUERTA_ABIERTA     = 5000UL;   // máximo con la puerta abierta al salir
+// Salida: la puerta abre, a los T_PUERTA_ABIERTA el carro se da por salido
+// (garaje VACIO) y la puerta sigue abierta T_CIERRE_SALIDA más antes de cerrar.
+const unsigned long T_PUERTA_ABIERTA     = 5000UL;
+const unsigned long T_CIERRE_SALIDA      = 5000UL;
+// Entrada: la puerta queda abierta este tiempo y luego se cierra (ESTACIONADO).
+const unsigned long T_ENTRADA_ABIERTA    = 5000UL;
 const unsigned long T_CERRANDO           = 1500UL;   // tiempo para que el servo cierre
 // El servo avanza 1 grado cada T_PASO_SERVO ms (movimiento suave): así no
 // pide un pico grande de corriente que haga reiniciar el Arduino.
@@ -136,6 +139,16 @@ enum Modo { AUTOMATICO, SUPERVISADO, BLOQUEO };
 // BOTON_SOSTENIDO = se mantuvo T_PULSAR_PRUEBA; BOTON_TRIPLE = 3 presiones cortas
 enum EventoBoton { BOTON_NADA, BOTON_SOSTENIDO, BOTON_TRIPLE };
 
+// Prototipos escritos a mano: si el preprocesador de Arduino (o Tinkercad)
+// los genera solo, puede ponerlos ANTES de los enum y falla con
+// "'Estado' was not declared in this scope".
+const __FlashStringHelper* nombreEstado(Estado e);
+const __FlashStringHelper* nombreModo(Modo m);
+void cambiarEstado(Estado nuevo, const __FlashStringHelper* evento);
+void actualizarEstado(unsigned long ahora, EventoBoton boton);
+EventoBoton registrarPresionCorta(unsigned long ahora);
+EventoBoton revisarBoton(unsigned long ahora);
+
 // =====================================================================
 // VARIABLES
 // =====================================================================
@@ -149,7 +162,6 @@ Estado estado = CALENTANDO;
 Modo modo = AUTOMATICO;
 unsigned long tEstado = 0;       // momento en que se entró al estado actual
 unsigned long tCondicion = 0;    // desde cuándo se cumple la condición de distancia
-bool carroVistoSaliendo = false; // en SALIENDO: el sensor ya vio pasar el carro
 bool carroSalio = false;         // el carro salió: al cerrar, el garaje queda VACIO
 
 // Ultrasonido: últimas 5 lecturas para sacar la mediana
@@ -267,11 +279,10 @@ void actualizarUltrasonido(unsigned long ahora) {
 }
 
 // Con el sensor afuera: ¿hay un carro frente a la puerta, o está libre?
-bool carroFrente(float d) { return d > 0 && d <= DIST_CARRO_CM; }
-bool frenteLibre(float d) { return d == 0 || d >= DIST_LIBRE_CM; }   // 0 = sin eco = nada delante
+bool carroFrente(float d) { return d > 0 && d <= DIST_CARRO_CM; }   // 0 = sin eco = nada delante
 
 // Devuelve true cuando "condicion" lleva "tiempo" ms cumpliéndose sin interrupción.
-bool confirmado(bool condicion, unsigned long ahora, unsigned long tiempo = T_CONFIRMAR_CARRO) {
+bool confirmado(bool condicion, unsigned long ahora, unsigned long tiempo = T_DETECTAR_CARRO) {
   if (!condicion) { tCondicion = ahora; return false; }
   return ahora - tCondicion >= tiempo;
 }
@@ -360,8 +371,9 @@ void actualizarIndicadores(unsigned long ahora) {
     case ESTACIONADO:                      // un destello corto cada 3 s
       led = (t % 3000) < 80;
       break;
-    case MIDIENDO:                         // LED apagado: solo pitido al inicio y al final
-      break;                               // (así el LED encendido siempre significa "sin alcohol")
+    case MIDIENDO:                         // parpadeo rápido mientras se sopla
+      led = (t % 200) < 100;               // (pitido al inicio y al final)
+      break;
     case CUENTA:
     case ESPERA_DUENO:                     // prueba negativa: LED verde fijo
     case ENTRANDO:
@@ -405,7 +417,8 @@ unsigned long segundosRestantes() {
     case MIDIENDO:     total = T_MEDICION;       break;
     case CUENTA:       total = T_AUTOMATICO;     break;
     case ESPERA_DUENO: total = T_SUPERVISADO;    break;
-    case SALIENDO:     total = T_PUERTA_ABIERTA; break;
+    case ENTRANDO:     total = T_ENTRADA_ABIERTA; break;
+    case SALIENDO:     total = T_PUERTA_ABIERTA + T_CIERRE_SALIDA; break;
     default:           return 0;
   }
   if (transcurrido >= total) return 0;
@@ -414,7 +427,7 @@ unsigned long segundosRestantes() {
 
 // Ejemplo de línea:
 // {"estado":"CUENTA","modo":"AUTOMATICO","alcohol":312,"promedio":298,"umbral":400,
-//  "distancia":5.2,"puerta":"CERRADA","restante":7,"sim":false,"evento":"PRUEBA_NEGATIVA"}
+//  "distancia":5.2,"puerta":"CERRADA","restante":7,"boton":0,"sim":false,"evento":"PRUEBA_NEGATIVA"}
 void enviarEstado(const __FlashStringHelper* evento) {
   Serial.print(F("{\"estado\":\""));    Serial.print(nombreEstado(estado));
   Serial.print(F("\",\"modo\":\""));    Serial.print(nombreModo(modo));
@@ -424,6 +437,8 @@ void enviarEstado(const __FlashStringHelper* evento) {
   Serial.print(F(",\"distancia\":"));   Serial.print(distanciaActual(), 1);
   Serial.print(F(",\"puerta\":\""));    Serial.print(puertaAbierta ? F("ABIERTA") : F("CERRADA"));
   Serial.print(F("\",\"restante\":"));  Serial.print(segundosRestantes());
+  Serial.print(F(",\"salio\":"));       Serial.print(carroSalio ? 1 : 0);
+  Serial.print(F(",\"boton\":"));       Serial.print(botonEstable == LOW ? 1 : 0);
   Serial.print(F(",\"sim\":"));         Serial.print(simActivo ? F("true") : F("false"));
   if (evento != NULL) {
     Serial.print(F(",\"evento\":\""));  Serial.print(evento);  Serial.print('"');
@@ -443,7 +458,7 @@ void cambiarEstado(Estado nuevo, const __FlashStringHelper* evento) {
   tEstado = millis();
   tCondicion = tEstado;
   moverPuerta(nuevo == ENTRANDO || nuevo == SALIENDO);
-  if (nuevo == SALIENDO) { carroVistoSaliendo = false; carroSalio = false; }
+  if (nuevo == SALIENDO) carroSalio = false;
   if (nuevo != CERRANDO && nuevo != SALIENDO) carroSalio = false;
 
   if (nuevo == MIDIENDO) {               // empezar una prueba nueva
@@ -460,7 +475,7 @@ void terminarMedicion() {
   ultimoPromedio = (muestrasTomadas > 0) ? sumaAlcohol / muestrasTomadas : leerAlcohol();
   pitar(300);                            // pitido de fin de la prueba
 
-  if (ultimoPromedio >= UMBRAL_ALCOHOL) {
+  if (ultimoPromedio > UMBRAL_ALCOHOL) {
     cambiarEstado(DENEGADO, F("PRUEBA_POSITIVA"));
     return;
   }
@@ -492,9 +507,9 @@ void actualizarEstado(unsigned long ahora, EventoBoton boton) {
       break;
 
     case ENTRANDO:
-      // Puerta abierta. Cuando el carro deja de verse frente a la puerta
-      // (ya entró), se cierra y queda ESTACIONADO.
-      if (confirmado(frenteLibre(d), ahora)) cambiarEstado(ESTACIONADO, F("CARRO_ENTRO"));
+      // Puerta abierta T_ENTRADA_ABIERTA para que el carro entre; luego se
+      // cierra y queda ESTACIONADO, esperando la prueba.
+      if (t >= T_ENTRADA_ABIERTA) cambiarEstado(ESTACIONADO, F("CARRO_ENTRO"));
       break;
 
     case ESTACIONADO:
@@ -530,15 +545,13 @@ void actualizarEstado(unsigned long ahora, EventoBoton boton) {
       break;
 
     case SALIENDO:
-      // El carro sale pasando frente al sensor. Primero hay que VERLO pasar
-      // y luego que el frente quede libre: ahí se sabe que salió.
-      if (carroFrente(d)) carroVistoSaliendo = true;
-      if (carroVistoSaliendo && confirmado(frenteLibre(d), ahora)) {
+      // A los T_PUERTA_ABIERTA el carro se da por salido (garaje VACIO);
+      // la puerta sigue abierta T_CIERRE_SALIDA más y luego se cierra.
+      if (!carroSalio && t >= T_PUERTA_ABIERTA) {
         carroSalio = true;
-        cambiarEstado(CERRANDO, F("CARRO_SALIO"));
-      } else if (t >= T_PUERTA_ABIERTA) {
-        cambiarEstado(CERRANDO, NULL);     // no se vio salir: se cierra igual
+        enviarEstado(F("CARRO_SALIO"));
       }
+      if (t >= T_PUERTA_ABIERTA + T_CIERRE_SALIDA) cambiarEstado(CERRANDO, NULL);
       break;
 
     case CERRANDO:
@@ -607,7 +620,14 @@ bool ejecutarComando(const char* c) {
     else enviarEstado(NULL);
     return true;
   }
-  if (strncmp(c, "SIM ", 4) == 0 && !simActivo) return false;   // primero SIM ON
+  // Botón simulado: se acepta SIEMPRE (sin SIM ON) porque el pulsador físico
+  // no funciona. Se procesa igual que una pulsación real y la prueba usa el
+  // MQ-2 real (a menos que se haya activado SIM ON / SIM ALC).
+  if (strcmp(c, "SIM BOTON CORTO") == 0)  { simBoton = 'C'; return true; }
+  if (strcmp(c, "SIM BOTON LARGO") == 0)  { simBoton = 'L'; return true; }
+  if (strcmp(c, "SIM BOTON TRIPLE") == 0) { simBoton = 'T'; return true; }
+
+  if (strncmp(c, "SIM ", 4) == 0 && !simActivo) return false;   // lo demás: primero SIM ON
   if (strncmp(c, "SIM ALC ", 8) == 0) {
     if (!esNumero(c + 8)) return false;
     int v = atoi(c + 8);
@@ -623,10 +643,6 @@ bool ejecutarComando(const char* c) {
     simDistanciaUsada = true;
     return true;
   }
-  if (strcmp(c, "SIM BOTON CORTO") == 0)  { simBoton = 'C'; return true; }
-  if (strcmp(c, "SIM BOTON LARGO") == 0)  { simBoton = 'L'; return true; }
-  if (strcmp(c, "SIM BOTON TRIPLE") == 0) { simBoton = 'T'; return true; }
-
   return false;   // comando desconocido
 }
 
