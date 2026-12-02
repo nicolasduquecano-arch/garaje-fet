@@ -16,8 +16,9 @@
  *
  * Conexiones (cambiarlas en el bloque PINES si el montaje es distinto):
  *   - Servo SG90 (puerta), señal ........ D12
- *   - HC-SR04: TRIG -> D8, ECHO -> D7 (en la pared del fondo, apuntando
- *     a la puerta). Si siempre marca 0, intercambiar TRIG y ECHO abajo.
+ *   - HC-SR04: TRIG -> D8, ECHO -> D7. Va AFUERA, junto a la puerta,
+ *     apuntando hacia donde llega el carro. Si siempre marca 0,
+ *     intercambiar TRIG y ECHO abajo.
  *   - Buzzer activo con transistor 2N2222 (base con 1 kΩ) ... D5 (HIGH = suena)
  *   - LED verde con resistencia de 220 Ω ... D4
  *   - Pulsador ... D2, el otro lado a GND (INPUT_PULLUP: presionado = LOW)
@@ -63,20 +64,17 @@ const uint8_t PIN_MQ2    = A0;
 const int ANGULO_CERRADO = 0;      // grados con la puerta cerrada
 const int ANGULO_ABIERTO = 90;     // grados con la puerta abierta
 
-// --- Ultrasonido (distancia desde la pared del fondo) ---
-// Carro estacionado: distancia MENOR o igual a esto.
-const float DIST_ESTACIONADO_CM = 20.0;
-// Carro afuera (garaje vacío): distancia MAYOR o igual a esto.
-// Debe ser un poco menor que la distancia del sensor a la puerta cerrada.
-const float DIST_AFUERA_CM = 30.0;
+// --- Ultrasonido (sensor AFUERA, frente a la puerta) ---
+// Hay un carro frente a la puerta: distancia MENOR o igual a esto.
+const float DIST_CARRO_CM = 20.0;
+// No hay nada frente a la puerta: distancia MAYOR o igual a esto (o sin eco).
+const float DIST_LIBRE_CM = 30.0;
 // La distancia debe mantenerse este tiempo para dar por hecho que el carro
-// entró o salió (evita falsas detecciones mientras se mueve).
+// llegó, entró o se fue (evita falsas detecciones mientras se mueve).
 const unsigned long T_CONFIRMAR_CARRO = 1500UL;   // ms
-// Con el garaje VACIO, si el sensor ve un carro estacionado durante este
-// tiempo, pasa solo a ESTACIONADO (por ejemplo, si se pone el carro a mano
-// en la maqueta). No reduce la seguridad: para salir igual hay que pasar
-// la prueba de alcohol.
-const unsigned long T_DETECTAR_CARRO = 3000UL;    // ms
+// Con el garaje VACIO, un carro que se queda frente a la puerta este tiempo
+// hace que la puerta se abra sola para que entre.
+const unsigned long T_DETECTAR_CARRO = 1500UL;    // ms
 
 // --- MQ-2 (alcohol) ---
 // Promedio de la prueba MAYOR o igual a esto = POSITIVO (hay alcohol).
@@ -151,6 +149,8 @@ Estado estado = CALENTANDO;
 Modo modo = AUTOMATICO;
 unsigned long tEstado = 0;       // momento en que se entró al estado actual
 unsigned long tCondicion = 0;    // desde cuándo se cumple la condición de distancia
+bool carroVistoSaliendo = false; // en SALIENDO: el sensor ya vio pasar el carro
+bool carroSalio = false;         // el carro salió: al cerrar, el garaje queda VACIO
 
 // Ultrasonido: últimas 5 lecturas para sacar la mediana
 float lecturas[5] = {0, 0, 0, 0, 0};
@@ -266,8 +266,9 @@ void actualizarUltrasonido(unsigned long ahora) {
   distanciaMediana = copia[2];
 }
 
-bool carroEstacionado(float d) { return d > 0 && d <= DIST_ESTACIONADO_CM; }
-bool garajeVacio(float d)      { return d >= DIST_AFUERA_CM; }   // 0 (sin eco) NO cuenta
+// Con el sensor afuera: ¿hay un carro frente a la puerta, o está libre?
+bool carroFrente(float d) { return d > 0 && d <= DIST_CARRO_CM; }
+bool frenteLibre(float d) { return d == 0 || d >= DIST_LIBRE_CM; }   // 0 = sin eco = nada delante
 
 // Devuelve true cuando "condicion" lleva "tiempo" ms cumpliéndose sin interrupción.
 bool confirmado(bool condicion, unsigned long ahora, unsigned long tiempo = T_CONFIRMAR_CARRO) {
@@ -442,6 +443,8 @@ void cambiarEstado(Estado nuevo, const __FlashStringHelper* evento) {
   tEstado = millis();
   tCondicion = tEstado;
   moverPuerta(nuevo == ENTRANDO || nuevo == SALIENDO);
+  if (nuevo == SALIENDO) { carroVistoSaliendo = false; carroSalio = false; }
+  if (nuevo != CERRANDO && nuevo != SALIENDO) carroSalio = false;
 
   if (nuevo == MIDIENDO) {               // empezar una prueba nueva
     sumaAlcohol = 0;
@@ -450,15 +453,6 @@ void cambiarEstado(Estado nuevo, const __FlashStringHelper* evento) {
     pitar(150);                          // pitido de inicio: "sople ahora"
   }
   enviarEstado(evento);
-}
-
-// Con la puerta ya cerrada: ¿hay carro o no?
-// Solo se declara VACIO si el sensor ve claramente el garaje vacío. Si la
-// lectura es dudosa (sin eco o distancia intermedia), se asume que hay carro:
-// así nunca se puede sacar un carro sin pasar la prueba.
-void decidirSegunUltrasonido() {
-  if (garajeVacio(distanciaActual())) cambiarEstado(VACIO, NULL);
-  else cambiarEstado(ESTACIONADO, NULL);
 }
 
 // Termina la prueba de alcohol y decide según el resultado y el modo.
@@ -484,21 +478,23 @@ void actualizarEstado(unsigned long ahora, EventoBoton boton) {
   switch (estado) {
     case CALENTANDO:
       // Al terminar el calentamiento se arranca SIEMPRE en ESTACIONADO
-      // (la opción segura: para salir hay que pasar la prueba). Si el garaje
-      // está realmente vacío, REINICIAR lo corrige según el ultrasonido.
+      // (la opción segura: para salir hay que pasar la prueba). Con el sensor
+      // afuera no se puede saber si hay un carro adentro; el garaje pasa a
+      // VACIO cuando un carro sale.
       // En simulación no hace falta esperar el calentamiento.
       if (simActivo || ahora >= T_CALENTAMIENTO_MS) cambiarEstado(ESTACIONADO, NULL);
       break;
 
     case VACIO:
-      // Espera la orden ABRIR_ENTRADA del dueño (ver procesarComando).
-      // Si aparece un carro estacionado durante T_DETECTAR_CARRO, lo registra.
-      if (confirmado(carroEstacionado(d), ahora, T_DETECTAR_CARRO)) cambiarEstado(ESTACIONADO, F("CARRO_ENTRO"));
+      // Un carro que se queda frente a la puerta T_DETECTAR_CARRO -> se abre
+      // para que entre. (También se puede abrir con la orden ABRIR_ENTRADA.)
+      if (confirmado(carroFrente(d), ahora, T_DETECTAR_CARRO)) cambiarEstado(ENTRANDO, NULL);
       break;
 
     case ENTRANDO:
-      // Puerta abierta hasta que el carro quede estacionado.
-      if (confirmado(carroEstacionado(d), ahora)) cambiarEstado(ESTACIONADO, F("CARRO_ENTRO"));
+      // Puerta abierta. Cuando el carro deja de verse frente a la puerta
+      // (ya entró), se cierra y queda ESTACIONADO.
+      if (confirmado(frenteLibre(d), ahora)) cambiarEstado(ESTACIONADO, F("CARRO_ENTRO"));
       break;
 
     case ESTACIONADO:
@@ -533,20 +529,24 @@ void actualizarEstado(unsigned long ahora, EventoBoton boton) {
       // Esperan la orden del dueño (PERMITIR / BLOQUEAR) o REINICIAR.
       break;
 
-    case SALIENDO: {
-      // Salió si el sensor ve el garaje vacío o ya no recibe eco
-      // (la puerta está abierta y no hay nada delante).
-      bool salio = (d == 0) || garajeVacio(d);
-      if (confirmado(salio, ahora)) cambiarEstado(CERRANDO, F("CARRO_SALIO"));
-      else if (t >= T_PUERTA_ABIERTA) cambiarEstado(CERRANDO, NULL);
+    case SALIENDO:
+      // El carro sale pasando frente al sensor. Primero hay que VERLO pasar
+      // y luego que el frente quede libre: ahí se sabe que salió.
+      if (carroFrente(d)) carroVistoSaliendo = true;
+      if (carroVistoSaliendo && confirmado(frenteLibre(d), ahora)) {
+        carroSalio = true;
+        cambiarEstado(CERRANDO, F("CARRO_SALIO"));
+      } else if (t >= T_PUERTA_ABIERTA) {
+        cambiarEstado(CERRANDO, NULL);     // no se vio salir: se cierra igual
+      }
       break;
-    }
 
     case CERRANDO:
-      // Esperar a que el servo cierre y a tener lecturas nuevas.
+      // Esperar a que el servo cierre. Si el carro salió, el garaje queda
+      // VACIO; si no (REINICIAR o tiempo agotado), se asume que sigue adentro.
       if (t >= T_CERRANDO) {
         if (!simActivo && ahora < T_CALENTAMIENTO_MS) cambiarEstado(CALENTANDO, NULL);
-        else decidirSegunUltrasonido();
+        else cambiarEstado(carroSalio ? VACIO : ESTACIONADO, NULL);
       }
       break;
   }
