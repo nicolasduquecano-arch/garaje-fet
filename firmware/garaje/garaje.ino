@@ -79,7 +79,10 @@ const int UMBRAL_ALCOHOL = 400;
 // Cuántas lecturas se promedian durante la prueba.
 const int MUESTRAS_PROMEDIO = 50;
 // Calentamiento del MQ-2 al encender; mientras tanto no hay pruebas.
-const unsigned long T_CALENTAMIENTO_S = 60;
+// El sensor se calienta mientras el MB102 está encendido: si solo se
+// reinicia el Arduino, ya está caliente. Tras encender el MB102 desde
+// cero, conviene esperar 2-3 min antes de la primera prueba real.
+const unsigned long T_CALENTAMIENTO_S = 20;
 
 // --- Tiempos del flujo (en milisegundos) ---
 const unsigned long T_MEDICION           = 5000UL;   // el conductor sopla 5 s
