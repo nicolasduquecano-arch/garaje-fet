@@ -91,8 +91,12 @@ const unsigned long T_SUPERVISADO        = 30000UL;  // espera al dueño (modo S
 const unsigned long T_PULSAR_PRUEBA      = 3000UL;   // mantener el pulsador para iniciar la prueba
 const int PRESIONES_EMERGENCIA           = 3;        // presiones cortas seguidas = EMERGENCIA
 const unsigned long T_VENTANA_EMERGENCIA = 2000UL;   // ...todas dentro de este tiempo
-const unsigned long T_PUERTA_ABIERTA     = 20000UL;  // máximo con la puerta abierta al salir
+const unsigned long T_PUERTA_ABIERTA     = 5000UL;   // máximo con la puerta abierta al salir
 const unsigned long T_CERRANDO           = 1500UL;   // tiempo para que el servo cierre
+// El servo avanza 1 grado cada T_PASO_SERVO ms (movimiento suave): así no
+// pide un pico grande de corriente que haga reiniciar el Arduino.
+// 90 grados x 12 ms = ~1,1 s para abrir o cerrar.
+const unsigned long T_PASO_SERVO         = 12;
 const unsigned long T_ALARMA             = 20000UL;  // duración máxima del buzzer en
                                                      // DENEGADO/EMERGENCIA (0 = sin límite)
 
@@ -133,7 +137,10 @@ enum EventoBoton { BOTON_NADA, BOTON_SOSTENIDO, BOTON_TRIPLE };
 // VARIABLES
 // =====================================================================
 Servo puerta;
-bool puertaAbierta = false;
+bool puertaAbierta = false;      // posición ORDENADA (abierta/cerrada)
+int anguloActual = ANGULO_CERRADO;   // ángulo en que está el servo ahora
+int anguloObjetivo = ANGULO_CERRADO; // ángulo al que debe llegar
+unsigned long tPasoServo = 0;
 
 Estado estado = CALENTANDO;
 Modo modo = AUTOMATICO;
@@ -308,10 +315,20 @@ EventoBoton revisarBoton(unsigned long ahora) {
 // =====================================================================
 // ACTUADORES
 // =====================================================================
+// Ordena abrir o cerrar; el movimiento lo hace actualizarServo() poco a poco.
 void moverPuerta(bool abrir) {
   if (abrir == puertaAbierta) return;
   puertaAbierta = abrir;
-  puerta.write(abrir ? ANGULO_ABIERTO : ANGULO_CERRADO);
+  anguloObjetivo = abrir ? ANGULO_ABIERTO : ANGULO_CERRADO;
+}
+
+// Mueve el servo 1 grado hacia el objetivo cada T_PASO_SERVO ms (sin delay).
+void actualizarServo(unsigned long ahora) {
+  if (anguloActual == anguloObjetivo) return;
+  if (ahora - tPasoServo < T_PASO_SERVO) return;
+  tPasoServo = ahora;
+  anguloActual += (anguloObjetivo > anguloActual) ? 1 : -1;
+  puerta.write(anguloActual);
 }
 
 // Programa un pitido de "ms" milisegundos, sin detener el programa.
@@ -675,6 +692,7 @@ void loop() {
   }
 
   actualizarEstado(ahora, boton);
+  actualizarServo(ahora);
   actualizarIndicadores(ahora);
 
   if (ahora - tUltimoEnvio >= T_ENVIO_ESTADO) enviarEstado(NULL);
