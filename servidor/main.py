@@ -207,10 +207,13 @@ class ConexionArduino:
                 self.agregar_historial("estado", datos.get("estado"),
                                        modo=datos.get("modo"))
             if "evento" in datos:
+                # promedio = subida (máximo - referencia); umbral = DELTA_ALCOHOL
                 self.agregar_historial("evento", datos["evento"],
                                        estado=datos.get("estado"),
                                        promedio=datos.get("promedio"),
-                                       umbral=datos.get("umbral"))
+                                       umbral=datos.get("umbral"),
+                                       referencia=datos.get("referencia"),
+                                       maximo=datos.get("maximo"))
                 print(f"[evento] {datos['evento']}  (estado {datos.get('estado')})")
             self._revisar_modo(datos)
         elif linea.startswith("OK ") or linea.startswith("ERR "):
@@ -400,8 +403,10 @@ def lecturas():
         "id": h["id"],
         "dispositivo_id": "arduino-uno",
         "alcohol_detectado": h["detalle"] == "PRUEBA_POSITIVA",
-        "valor": h.get("promedio"),
-        "umbral": h.get("umbral"),
+        "valor": h.get("promedio"),        # subida: máximo - referencia
+        "umbral": h.get("umbral"),         # DELTA_ALCOHOL
+        "referencia": h.get("referencia"),
+        "maximo": h.get("maximo"),
         "mensaje": "Alcohol detectado por MQ-2" if h["detalle"] == "PRUEBA_POSITIVA" else "Sin alcohol",
         "recibido_en": h["hora"],
     } for h in reversed(eventos)]

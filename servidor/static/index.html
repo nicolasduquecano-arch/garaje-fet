@@ -120,8 +120,8 @@
 
   <div class="datos">
     <div class="dato"><span>Alcohol</span><b id="alcohol">–</b></div>
-    <div class="dato"><span>Umbral</span><b id="umbral">–</b></div>
-    <div class="dato"><span>Última prueba</span><b id="promedio">–</b></div>
+    <div class="dato"><span>Subida límite</span><b id="umbral">–</b></div>
+    <div class="dato"><span>Subida última prueba</span><b id="promedio">–</b></div>
     <div class="dato"><span>Distancia</span><b id="distancia">–</b></div>
     <div class="dato"><span>Puerta</span><b id="puerta">–</b></div>
     <div class="dato"><span>Modo</span><b id="modoActual">–</b></div>
@@ -137,7 +137,7 @@
     <div class="acciones">
       <button id="iniciarPrueba" disabled>Iniciar prueba</button>
     </div>
-    <p class="ayuda">Reemplaza al pulsador (mantener 3 s). Solo funciona con el carro estacionado; luego sopla cerca del sensor unos 3 s.</p>
+    <p class="ayuda">Reemplaza al pulsador (mantener 3 s). Solo funciona con el carro estacionado; luego, tras el pitido, sopla cerca del sensor unos 5 s.</p>
   </section>
 
   <section>
@@ -378,7 +378,7 @@ async function actualizar() {
 // ---------------------------------------------------------------
 function textoHistorial(h) {
   if (h.tipo === "evento") return (EVENTOS[h.detalle] || { texto: h.detalle }).texto +
-    (h.promedio >= 0 && h.detalle.startsWith("PRUEBA") ? ` (valor ${h.promedio} / umbral ${h.umbral})` : "");
+    (h.promedio != null && h.detalle.startsWith("PRUEBA") ? ` (subió ${h.promedio}: ${h.referencia} → ${h.maximo}; límite ${h.umbral})` : "");
   if (h.tipo === "estado") return "Estado: " + ((ESTADOS[h.detalle] || {}).titulo || h.detalle);
   if (h.tipo === "orden") return "Tú: " + h.detalle + (h.resultado === "rechazada" ? " (rechazada)" : "");
   return h.detalle;

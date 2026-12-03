@@ -68,6 +68,7 @@ $etiquetaAnterior = ""
 $tEstacionado = $null
 $pruebaEnviada = $false
 $teclado = ""
+$ciclo = 0
 
 try {
   while ($true) {
@@ -87,16 +88,23 @@ try {
     # --- pulsador simulado ---
     if (-not $SinAutoPrueba -and $tEstacionado -and -not $pruebaEnviada -and
         ((Get-Date) - $tEstacionado).TotalSeconds -ge $EsperaPrueba) {
-      Write-Host "$(Hora)  ** Pulsador simulado: iniciar prueba **" -ForegroundColor White
+      $ciclo++
+      Write-Host "$(Hora)  ** Ciclo $ciclo : pulsador simulado, prueba con el MQ-2 REAL **" -ForegroundColor White
       Enviar "SIM BOTON LARGO"
       $pruebaEnviada = $true
     }
+
 
     if (-not $linea) { continue }
     Escribir-Log "$(Hora)  $linea"
 
     if ($linea -like "OK *" -or $linea -like "ERR *") {
       Write-Host "$(Hora)  $linea" -ForegroundColor $(if ($linea -like "OK *") { "DarkGreen" } else { "Red" })
+      continue
+    }
+    if ($linea.StartsWith("RESULTADO")) {
+      Write-Host ""
+      Write-Host "$(Hora)  ##### $linea #####" -ForegroundColor $(if ($linea -like "*POSITIVO*") { "Red" } else { "Green" })
       continue
     }
     if (-not $linea.StartsWith("{")) { continue }
@@ -122,11 +130,12 @@ try {
 
     # Linea de datos
     $dist = if ($d.distancia -gt 0) { "{0,6:N1} cm" -f $d.distancia } else { "sin eco  " }
-    $prom = if ($d.promedio -ge 0) { $d.promedio } else { "-" }
+    $prom = if ($d.promedio -ge 0) { "+$($d.promedio)" } else { "-" }
+    $med = if ($e -eq "MIDIENDO") { "  ref $($d.referencia)  max $($d.maximo)" } else { "" }
     $rest = if ($d.restante -gt 0) { "  quedan $($d.restante) s" } else { "" }
     $sim = if ($d.sim) { "  [SIM]" } else { "" }
-    Write-Host ("$(Hora)    puerta {0,-8} distancia {1}  MQ-2 {2,4}  ultima prueba {3} (umbral {4}){5}{6}" -f `
-      $d.puerta, $dist, $d.alcohol, $prom, $d.umbral, $rest, $sim) -ForegroundColor DarkGray
+    Write-Host ("$(Hora)    puerta {0,-8} distancia {1}  MQ-2 {2,4}{7}  ultima subida {3} (delta {4}){5}{6}" -f `
+      $d.puerta, $dist, $d.alcohol, $prom, $d.umbral, $rest, $sim, $med) -ForegroundColor DarkGray
   }
 } finally {
   $p.Close()

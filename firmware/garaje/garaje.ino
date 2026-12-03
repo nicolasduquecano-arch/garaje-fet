@@ -30,10 +30,10 @@
  *     GND del Arduino (tierra común). No afecta al código.
  *
  * Uso del pulsador (con el carro estacionado):
- *   - MANTENERLO 3 s ............ inicia la prueba de alcohol.
+ *   - MANTENERLO 3 s ............ inicia la prueba de alcohol (1 pitido).
  *   - PRESIONARLO 3 VECES SEGUIDAS (en menos de 2 s) ... emergencia.
  *   Resultado de la prueba: sin alcohol -> LED verde encendido fijo;
- *   con alcohol -> alarma con el buzzer.
+ *   con alcohol -> 3 pitidos y la salida queda bloqueada (DENEGADO).
  *
  * Comunicación: USB serial a 9600 baudios, líneas terminadas en \n.
  *   Arduino -> PC: una línea JSON con el estado cada 500 ms y en cada
@@ -75,10 +75,18 @@ const float DIST_CARRO_CM = 15.0;
 const unsigned long T_DETECTAR_CARRO = 1000UL;    // ms
 
 // --- MQ-2 (alcohol) ---
-// Promedio de la prueba MAYOR que esto = POSITIVO (hay alcohol).
-const int UMBRAL_ALCOHOL = 400;   // positivo si el promedio es MAYOR que esto
-// Cuántas lecturas se promedian durante la prueba.
-const int MUESTRAS_PROMEDIO = 30;   // una cada 100 ms
+// La prueba compara contra el aire de ese momento:
+//   1. REFERENCIA: promedio de A0 mientras se mantiene el pulsador (3 s), o
+//      durante T_REFERENCIA_SIM si llega SIM BOTON LARGO (no hay pulsación).
+//   2. Pitido corto y se DESCARTAN las lecturas de T_DESCARTE.
+//   3. Durante T_MEDICION se guarda el valor MÁXIMO de A0.
+//   4. POSITIVO si (máximo - referencia) > DELTA_ALCOHOL.
+// Calibrar DELTA_ALCOHOL con la línea "RESULTADO ..." del serial: más o menos
+// la mitad de lo que sube con alcohol.
+const int DELTA_ALCOHOL = 40;
+const unsigned long T_REFERENCIA_SIM = 2000UL;   // ms (solo con SIM BOTON LARGO)
+const unsigned long T_DESCARTE       = 1500UL;   // ms
+const unsigned long T_MUESTRA_MQ2    = 100UL;    // ms entre lecturas de A0
 // Calentamiento del MQ-2 al encender; mientras tanto no hay pruebas.
 // El sensor se calienta mientras el MB102 está encendido: si solo se
 // reinicia el Arduino, ya está caliente. Tras encender el MB102 desde
@@ -86,7 +94,7 @@ const int MUESTRAS_PROMEDIO = 30;   // una cada 100 ms
 const unsigned long T_CALENTAMIENTO_S = 20;
 
 // --- Tiempos del flujo (en milisegundos) ---
-const unsigned long T_MEDICION           = 3000UL;   // el conductor sopla 3 s
+const unsigned long T_MEDICION           = 4000UL;   // se busca el máximo durante 4 s
 const unsigned long T_AUTOMATICO         = 10000UL;  // cuenta antes de abrir (modo AUTOMATICO)
 const unsigned long T_SUPERVISADO        = 30000UL;  // espera al dueño (modo SUPERVISADO)
 const unsigned long T_PULSAR_PRUEBA      = 3000UL;   // mantener el pulsador para iniciar la prueba
@@ -103,8 +111,12 @@ const unsigned long T_CERRANDO           = 1500UL;   // tiempo para que el servo
 // pide un pico grande de corriente que haga reiniciar el Arduino.
 // 90 grados x 12 ms = ~1,1 s para abrir o cerrar.
 const unsigned long T_PASO_SERVO         = 12;
-const unsigned long T_ALARMA             = 20000UL;  // duración máxima del buzzer en
-                                                     // DENEGADO/EMERGENCIA (0 = sin límite)
+// Buzzer: un pitido al iniciar la prueba; PITIDOS_POSITIVO pitidos si hay alcohol.
+const unsigned long T_PITIDO_INICIO      = 250;      // ms
+const int PITIDOS_POSITIVO               = 3;
+const unsigned long T_PITIDO_POSITIVO    = 300;      // ms encendido (y otro tanto apagado)
+const unsigned long T_ALARMA             = 20000UL;  // duración máxima de la alarma de
+                                                     // EMERGENCIA (0 = sin límite)
 
 // --- Técnicos (normalmente no se cambian) ---
 const unsigned long T_ANTIRREBOTE   = 30;       // ms
@@ -124,7 +136,7 @@ enum Estado {
   VACIO,         // garaje sin carro, puerta cerrada
   ENTRANDO,      // puerta abierta esperando que el carro se estacione
   ESTACIONADO,   // carro adentro, puerta cerrada
-  MIDIENDO,      // el conductor está soplando (T_MEDICION)
+  MIDIENDO,      // referencia (solo SIM) + descarte + medición del máximo
   CUENTA,        // prueba negativa en AUTOMATICO: el dueño puede bloquear
   ESPERA_DUENO,  // prueba negativa en SUPERVISADO: solo abre si el dueño permite
   RETENIDO,      // salida no autorizada; el carro se queda adentro
@@ -171,10 +183,17 @@ unsigned long tUltimaLectura = 0;
 float distanciaMediana = 0;      // 0 = sin eco
 
 // MQ-2: suma de la prueba en curso
-long sumaAlcohol = 0;
-int muestrasTomadas = 0;
+// MQ-2: prueba en curso. Fases de MIDIENDO:
+enum FasePrueba { FASE_REFERENCIA, FASE_DESCARTE, FASE_MEDICION };
+FasePrueba fase = FASE_MEDICION;
+unsigned long tFase = 0;         // inicio de la fase actual
+long sumaRef = 0;                // suma de lecturas para la referencia
+int nRef = 0;                    // cuántas lecturas lleva la referencia
+unsigned long tUltimaRef = 0;
 unsigned long tUltimaMuestra = 0;
-int ultimoPromedio = -1;         // -1 = todavía no hay prueba
+int referencia = -1;             // promedio del aire antes de soplar
+int maximo = -1;                 // máximo durante la medición
+int ultimaDiferencia = -1;       // máximo - referencia de la última prueba (-1 = no hay)
 
 // Pulsador
 bool botonLectura = HIGH;        // última lectura cruda
@@ -317,9 +336,18 @@ EventoBoton revisarBoton(unsigned long ahora) {
     if (botonEstable == LOW) {            // se acaba de presionar
       tInicioPresion = ahora;
       sostenidoDisparado = false;
+      sumaRef = 0;                        // la referencia se toma mientras se mantiene
+      nRef = 0;
+      tUltimaRef = ahora;
     } else if (!sostenidoDisparado) {     // se soltó antes de los 3 s: presión corta
       return registrarPresionCorta(ahora);
     }
+  }
+  // Mientras se mantiene presionado (y aún no van 3 s), promediar el aire: referencia.
+  if (botonEstable == LOW && !sostenidoDisparado && ahora - tUltimaRef >= T_MUESTRA_MQ2) {
+    tUltimaRef = ahora;
+    sumaRef += leerAlcohol();
+    nRef++;
   }
   if (botonEstable == LOW && !sostenidoDisparado && ahora - tInicioPresion >= T_PULSAR_PRUEBA) {
     sostenidoDisparado = true;
@@ -381,9 +409,9 @@ void actualizarIndicadores(unsigned long ahora) {
     case CERRANDO:                         // encendido fijo
       led = true;
       break;
-    case DENEGADO:                         // parpadeo rapidísimo + alarma intermitente
+    case DENEGADO:                         // parpadeo rapidísimo + 3 pitidos
       led = (t % 100) < 50;
-      buzzer = alarmaActiva(t) && (t % 400) < 200;
+      buzzer = t < PITIDOS_POSITIVO * 2 * T_PITIDO_POSITIVO && (t % (2 * T_PITIDO_POSITIVO)) < T_PITIDO_POSITIVO;
       break;
     case RETENIDO: {                       // dos destellos y pausa
       unsigned long f = t % 1500;
@@ -414,7 +442,12 @@ unsigned long segundosRestantes() {
       total = T_CALENTAMIENTO_MS;
       transcurrido = ahora;              // se cuenta desde que se encendió
       break;
-    case MIDIENDO:     total = T_MEDICION;       break;
+    case MIDIENDO:                       // lo que falta de esta fase y las siguientes
+      transcurrido = ahora - tFase;
+      total = T_MEDICION;
+      if (fase == FASE_DESCARTE)   total += T_DESCARTE;
+      if (fase == FASE_REFERENCIA) total += T_DESCARTE + T_REFERENCIA_SIM;
+      break;
     case CUENTA:       total = T_AUTOMATICO;     break;
     case ESPERA_DUENO: total = T_SUPERVISADO;    break;
     case ENTRANDO:     total = T_ENTRADA_ABIERTA; break;
@@ -426,14 +459,18 @@ unsigned long segundosRestantes() {
 }
 
 // Ejemplo de línea:
-// {"estado":"CUENTA","modo":"AUTOMATICO","alcohol":312,"promedio":298,"umbral":400,
+// {"estado":"CUENTA","modo":"AUTOMATICO","alcohol":312,"promedio":12,"umbral":40,"referencia":318,"maximo":330,
 //  "distancia":5.2,"puerta":"CERRADA","restante":7,"boton":0,"sim":false,"evento":"PRUEBA_NEGATIVA"}
 void enviarEstado(const __FlashStringHelper* evento) {
   Serial.print(F("{\"estado\":\""));    Serial.print(nombreEstado(estado));
   Serial.print(F("\",\"modo\":\""));    Serial.print(nombreModo(modo));
   Serial.print(F("\",\"alcohol\":"));   Serial.print(leerAlcohol());
-  Serial.print(F(",\"promedio\":"));    Serial.print(ultimoPromedio);
-  Serial.print(F(",\"umbral\":"));      Serial.print(UMBRAL_ALCOHOL);
+  // "promedio" y "umbral" se conservan para el servidor y la página:
+  // ahora son la diferencia (máximo - referencia) y DELTA_ALCOHOL.
+  Serial.print(F(",\"promedio\":"));    Serial.print(ultimaDiferencia);
+  Serial.print(F(",\"umbral\":"));      Serial.print(DELTA_ALCOHOL);
+  Serial.print(F(",\"referencia\":"));  Serial.print(referencia);
+  Serial.print(F(",\"maximo\":"));      Serial.print(maximo);
   Serial.print(F(",\"distancia\":"));   Serial.print(distanciaActual(), 1);
   Serial.print(F(",\"puerta\":\""));    Serial.print(puertaAbierta ? F("ABIERTA") : F("CERRADA"));
   Serial.print(F("\",\"restante\":"));  Serial.print(segundosRestantes());
@@ -462,20 +499,39 @@ void cambiarEstado(Estado nuevo, const __FlashStringHelper* evento) {
   if (nuevo != CERRANDO && nuevo != SALIENDO) carroSalio = false;
 
   if (nuevo == MIDIENDO) {               // empezar una prueba nueva
-    sumaAlcohol = 0;
-    muestrasTomadas = 0;
-    tUltimaMuestra = tEstado;
-    pitar(150);                          // pitido de inicio: "sople ahora"
+    maximo = -1;
+    tFase = tEstado;
+    if (nRef > 0) {                      // pulsador físico: la referencia ya se tomó
+      referencia = sumaRef / nRef;
+      fase = FASE_DESCARTE;
+      pitar(T_PITIDO_INICIO);            // un pitido: "sople"
+    } else {                             // SIM BOTON LARGO: tomar la referencia ahora
+      referencia = -1;
+      sumaRef = 0;                       // empezar la suma desde cero
+      nRef = 0;
+      fase = FASE_REFERENCIA;
+      tUltimaRef = tEstado;
+    }
   }
   enviarEstado(evento);
 }
 
 // Termina la prueba de alcohol y decide según el resultado y el modo.
 void terminarMedicion() {
-  ultimoPromedio = (muestrasTomadas > 0) ? sumaAlcohol / muestrasTomadas : leerAlcohol();
-  pitar(300);                            // pitido de fin de la prueba
+  ultimaDiferencia = maximo - referencia;
+  bool positivo = ultimaDiferencia > DELTA_ALCOHOL;
+  sumaRef = 0;                           // la próxima prueba toma su propia referencia
+  nRef = 0;
+  // Sin pitido al terminar: así 1 pitido = inicio y 3 pitidos = alcohol.
 
-  if (ultimoPromedio > UMBRAL_ALCOHOL) {
+  // Línea para calibrar DELTA_ALCOHOL
+  Serial.print(F("RESULTADO referencia="));  Serial.print(referencia);
+  Serial.print(F(" maximo="));               Serial.print(maximo);
+  Serial.print(F(" diferencia="));           Serial.print(ultimaDiferencia);
+  Serial.print(F(" delta="));                Serial.print(DELTA_ALCOHOL);
+  Serial.println(positivo ? F(" -> POSITIVO") : F(" -> NEGATIVO"));
+
+  if (positivo) {
     cambiarEstado(DENEGADO, F("PRUEBA_POSITIVA"));
     return;
   }
@@ -518,14 +574,32 @@ void actualizarEstado(unsigned long ahora, EventoBoton boton) {
       break;
 
     case MIDIENDO:
-      // Una muestra cada T_MEDICION / MUESTRAS_PROMEDIO ms.
-      if (ahora - tUltimaMuestra >= T_MEDICION / MUESTRAS_PROMEDIO) {
-        tUltimaMuestra = ahora;
-        sumaAlcohol += leerAlcohol();
-        muestrasTomadas++;
-        ultimoPromedio = sumaAlcohol / muestrasTomadas;   // promedio parcial
+      if (fase == FASE_REFERENCIA) {     // solo con SIM BOTON LARGO
+        if (ahora - tUltimaRef >= T_MUESTRA_MQ2) {
+          tUltimaRef = ahora;
+          sumaRef += leerAlcohol();
+          nRef++;
+        }
+        if (ahora - tFase >= T_REFERENCIA_SIM) {
+          referencia = sumaRef / nRef;
+          fase = FASE_DESCARTE;
+          tFase = ahora;
+          pitar(T_PITIDO_INICIO);        // un pitido: "sople"
+        }
+      } else if (fase == FASE_DESCARTE) {
+        if (ahora - tFase >= T_DESCARTE) {   // lecturas descartadas
+          fase = FASE_MEDICION;
+          tFase = ahora;
+          tUltimaMuestra = ahora - T_MUESTRA_MQ2;   // primera lectura ya
+        }
+      } else {                           // FASE_MEDICION: guardar el máximo
+        if (ahora - tUltimaMuestra >= T_MUESTRA_MQ2) {
+          tUltimaMuestra = ahora;
+          int v = leerAlcohol();
+          if (v > maximo) maximo = v;
+        }
+        if (ahora - tFase >= T_MEDICION) terminarMedicion();
       }
-      if (t >= T_MEDICION) terminarMedicion();
       break;
 
     case CUENTA:
@@ -711,7 +785,7 @@ void loop() {
 
   EventoBoton boton = revisarBoton(ahora);
   if (boton == BOTON_NADA && simBoton != 0) {   // botón simulado
-    if (simBoton == 'L') boton = BOTON_SOSTENIDO;
+    if (simBoton == 'L') { boton = BOTON_SOSTENIDO; sumaRef = 0; nRef = 0; }   // sin pulsación: referencia en MIDIENDO
     else if (simBoton == 'T') boton = BOTON_TRIPLE;
     else boton = registrarPresionCorta(ahora);  // 'C': cuenta como una presión corta
     simBoton = 0;
